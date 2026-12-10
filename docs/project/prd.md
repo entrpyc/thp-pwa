@@ -264,17 +264,17 @@ It is built as a Progressive Web App on a single codebase, reachable from any br
 
 - 📝 **3.11.3.1** Teaching transcripts (3.5) processed through AI interpretation.
 - 📝 **3.11.3.2** Manual scripts and prompts written by an admin.
-- 📝 **3.11.3.3** Segments of a teaching selected manually by the creator.
+- 📝 **3.11.3.3** Rows of a teaching's transcript selected manually by the creator (3.11.4.2).
 
 #### 📝 3.11.4 Generation workflow
 
 *The creator builds each video step by step through a guided flow.*
 
 - 📝 **3.11.4.1** **Select source recording.** The creator opens the video creation flow from any recording page or from the admin dashboard (3.19.6). The recording's transcript loads automatically as the content source.
-- 📝 **3.11.4.2** **Review segmented transcript.** The transcript is broken into logical segments by topic shift. Each segment is shown as a selectable block with its timestamp range and a text preview. The creator selects one or more segments, which combine into the video script, and can reorder them.
+- 📝 **3.11.4.2** **Select transcript rows.** The transcript is shown as it already stands, one selectable row per timestamped segment (3.5.2), each with its timestamp range and text. The creator selects as many rows as they want, which combine into the video script, and can reorder them. For now the transcript's own rows are the only unit of selection: nothing regroups the transcript by topic for this flow.
 - 📝 **3.11.4.3** **Choose visual style.** The creator selects from the available presets (3.11.2).
 - 📝 **3.11.4.4** **Choose audio layer.** The creator chooses per video between the original voiceover, clipped from the actual recording audio, and an AI voiceover reading the script in a clean voice. Background music options are available with either choice.
-- 📝 **3.11.4.5** **Review and generate.** The creator sees a summary of their selections — segments, style, audio choice and estimated duration — then confirms and triggers generation. Generation runs in the background; the creator is not blocked from other work and is notified in-app when it completes (3.17.2).
+- 📝 **3.11.4.5** **Review and generate.** The creator sees a summary of their selections — transcript rows, style, audio choice and estimated duration — then confirms and triggers generation. Generation runs in the background; the creator is not blocked from other work and is notified in-app when it completes (3.17.2).
 - 📝 **3.11.4.6** **Review and publish.** The creator previews the generated video and either approves it, making it visible to all members, or discards it and starts over. There is no partial editing of generated output: it is approve or discard.
 - 📝 **3.11.4.7** If generation fails, the creator is notified with the reason and the flow's selections are preserved so they can retry without rebuilding the video from scratch.
 
