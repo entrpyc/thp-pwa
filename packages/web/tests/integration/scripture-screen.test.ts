@@ -589,13 +589,8 @@ describe('the Scripture tab on a teaching with chapters', () => {
   /**
    * **3.7.11 — a passage the teaching returns to sits under both chapters**, each with the moment
    * it is cited at there.
-   *
-   * NEEDS THE UNGENERATED MIGRATION. Seeding the same passage twice on one teaching is refused by
-   * `scripture_reference_passage_unique`, which the generated migrations still carry;
-   * `packages/db/src/schema.ts` replaces it. Seeded inside the test rather than in `beforeAll` so
-   * that, until the migration is generated, this one test fails and the rest of the file runs.
    */
-  it('shows a passage cited in two chapters under both, each with its own moment [needs migration]', async () => {
+  it('shows a passage cited in two chapters under both, each with its own moment', async () => {
     const twiceId = await chapteredRecording(`Scripture cited twice ${RUN}`);
     await replaceScriptureReferences(
       twiceId,

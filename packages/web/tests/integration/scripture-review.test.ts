@@ -536,13 +536,8 @@ describe('approving an edited list', () => {
 
   /**
    * **3.7.11 — the same passage at two moments is two references, and both are written.**
-   *
-   * NEEDS THE UNGENERATED MIGRATION. The approve path accepts this list; the references table, as
-   * the generated migrations leave it, still holds a passage once per teaching
-   * (`scripture_reference_passage_unique`) and refuses the second row. `packages/db/src/schema.ts`
-   * replaces that index; until its migration is generated this test fails at the 200.
    */
-  it('writes a passage cited at two moments as two references [needs migration]', async () => {
+  it('writes a passage cited at two moments as two references', async () => {
     const { recordingId, item } = await draft();
 
     const approved = await post<ResolveReviewPayload>(reviewPath(item.id), {

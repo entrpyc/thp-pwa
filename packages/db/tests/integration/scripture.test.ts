@@ -66,11 +66,8 @@ function countingSource(text = 'A verse the source answered with.'): BibleSource
  * is over the passage *and the moment*: the same passage at two moments is two rows, the same
  * passage at the same moment is one, and a passage with no moment is held once.
  *
- * Against a database migrated the way a deployment is — which is the point, and also the catch:
- * `packages/db/src/schema.ts` declares the two partial indexes, and **the migration that creates
- * them has not been generated** (it is generated once, right before merge). Until it is, the
- * migrated table still carries `scripture_reference_passage_unique`, one passage per teaching, and
- * the tests marked `[needs migration]` fail. The unmarked ones hold under either index.
+ * Against a database migrated the way a deployment is, so what is tested is the two partial
+ * indexes migration `0052_scripture_reference_per_moment` creates, not what `schema.ts` declares.
  */
 describe('a teaching’s references, held per passage and moment', () => {
   let target: ThrowawayDatabase;
@@ -111,7 +108,7 @@ describe('a teaching’s references, held per passage and moment', () => {
     await target?.drop();
   }, 60_000);
 
-  it('holds the same passage at two moments of one teaching as two references [needs migration]', async () => {
+  it('holds the same passage at two moments of one teaching as two references', async () => {
     const recordingId = await newRecording();
 
     await replaceScriptureReferences(recordingId, [romans(4000), romans(600_000)], handle);
@@ -153,7 +150,7 @@ describe('a teaching’s references, held per passage and moment', () => {
     expect(await findScriptureReferences(recordingId, handle)).toHaveLength(0);
   });
 
-  it('replaces a twice-cited passage with the next approved list, rather than adding to it [needs migration]', async () => {
+  it('replaces a twice-cited passage with the next approved list, rather than adding to it', async () => {
     const recordingId = await newRecording();
     await replaceScriptureReferences(recordingId, [romans(4000), romans(600_000)], handle);
 

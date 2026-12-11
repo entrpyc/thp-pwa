@@ -219,14 +219,8 @@ describe('a member reads a published teaching’s scripture', () => {
 
   /**
    * **3.7.11 — a passage the teaching cites twice is read twice**, once at each moment.
-   *
-   * NEEDS THE UNGENERATED MIGRATION. The references table still carries
-   * `scripture_reference_passage_unique` in the generated migrations, which holds a passage once
-   * per teaching; `packages/db/src/schema.ts` replaces it with one index per placed moment and
-   * one for the unplaced. Until that migration is generated, the approval below is refused by the
-   * old index and this test fails.
    */
-  it('reads a passage cited at two moments as two references, each with its own moment [needs migration]', async () => {
+  it('reads a passage cited at two moments as two references, each with its own moment', async () => {
     const twice: readonly DraftedCitation[] = [
       { book: 'romans', chapter: 8, verseStart: 1, verseEnd: 1, anchorMs: 4000 },
       { book: 'john', chapter: 3, verseStart: 16, verseEnd: 16, anchorMs: 8000 },

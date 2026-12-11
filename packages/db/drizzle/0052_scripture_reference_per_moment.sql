@@ -1,0 +1,3 @@
+DROP INDEX "scripture_reference_passage_unique";--> statement-breakpoint
+CREATE UNIQUE INDEX "scripture_reference_placed_unique" ON "scripture_reference" USING btree ("recording_id","book","chapter","verse_start","verse_end","anchor_ms") WHERE "scripture_reference"."anchor_ms" is not null;--> statement-breakpoint
+CREATE UNIQUE INDEX "scripture_reference_unplaced_unique" ON "scripture_reference" USING btree ("recording_id","book","chapter","verse_start","verse_end") WHERE "scripture_reference"."anchor_ms" is null;
