@@ -109,6 +109,30 @@ export const MIND_MAP_ACTIONS = ['full_screen_on', 'full_screen_off', 'collapsed
 export const PLAYER_MENU_ACTIONS = ['opened', 'chapters_opened', 'note_opened', 'captions_on', 'captions_off'] as const;
 
 /**
+ * **Playback diagnostics** (added 11 December 2026, observability.md § 5.2): the words the three
+ * events read to say which step of a remote resume failed — the Apple Watch ticket, where a press
+ * on the watch's Now Playing could not resume a paused teaching in the iOS shell.
+ */
+/** The Media Session actions the player registers; a press arriving for each is recorded. */
+export const MEDIA_COMMAND_ACTIONS = ['play', 'pause', 'stop', 'seekbackward', 'seekforward', 'seekto'] as const;
+/** `document.visibilityState`, folded to two words: a page that is not visible is hidden. */
+export const PAGE_VISIBILITIES = ['visible', 'hidden'] as const;
+/** What the player last declared to `navigator.mediaSession.playbackState`. */
+export const MEDIA_SESSION_STATES = ['none', 'paused', 'playing'] as const;
+/**
+ * Which way a press for sound went (`client/playback/press.ts`): played at once, armed to play when
+ * a source arrives, or sent through a grant renewal first. `none` for an action that is not a press
+ * for sound.
+ */
+export const PRESS_ROUTES = ['play', 'arm', 'renew', 'none'] as const;
+/** Why `element.play()` refused, from the error's `name`; anything unrecognised is `other`. */
+export const PLAY_REJECTION_REASONS = ['not_allowed', 'abort', 'not_supported', 'other'] as const;
+/** Which call to `element.play()` refused: a press, a source that loaded, the sound check's replay. */
+export const PLAY_SOURCES = ['press', 'load', 'replay'] as const;
+/** What the sound check decided (`client/playback/stall.ts`). */
+export const SOUND_CHECK_OUTCOMES = ['none', 'replay', 'reload', 'leave'] as const;
+
+/**
  * The route patterns a page view may name — the member-area page files as they stand, with the
  * dynamic segments as their parameter names rather than their values. A URL never travels; the id
  * a page is about travels beside the pattern as its own property.
@@ -290,6 +314,40 @@ export const ANALYTICS_EVENTS = {
     entries: 'number',
     settled: 'number',
     downloads: 'number',
+  },
+  /**
+   * A lock-screen, headset or watch command reached the page's Media Session handler. Read
+   * **before** the handler acts, so `element_paused` and `session_state` are what WebKit saw when
+   * it chose the action; `route` is what a press for sound then did. A press on a device that
+   * produces no event here never reached the page.
+   */
+  playback_command_received: {
+    action: MEDIA_COMMAND_ACTIONS,
+    visibility: PAGE_VISIBILITIES,
+    element_paused: 'boolean',
+    /** The grant was within the renewal margin of expiry, or past it. */
+    grant_stale: 'boolean',
+    session_state: MEDIA_SESSION_STATES,
+    route: PRESS_ROUTES,
+    recording_id: 'id?',
+  },
+  /** `element.play()` refused — until now swallowed — and why. */
+  playback_play_rejected: {
+    reason: PLAY_REJECTION_REASONS,
+    source: PLAY_SOURCES,
+    visibility: PAGE_VISIBILITIES,
+    recording_id: 'id?',
+  },
+  /**
+   * The check a moment after each `play` that the clock moved, and what it did about it.
+   * `delay_ms` is how long after the `play` it actually ran: far above the planned two seconds is
+   * a timer the background held back.
+   */
+  playback_sound_checked: {
+    outcome: SOUND_CHECK_OUTCOMES,
+    visibility: PAGE_VISIBILITIES,
+    delay_ms: 'number',
+    recording_id: 'id?',
   },
   $pageview: {
     route: ANALYTICS_ROUTES,

@@ -941,7 +941,7 @@ describe('the lock screen and the headset button drive the player', () => {
     }
   }, 180_000);
 
-  it('leaves a paused teaching`s stale grant alone, and swaps it on the press from the lock screen', async () => {
+  it('leaves a paused teaching`s stale grant alone, plays it at once on the press, and swaps it mid-listen', async () => {
     /*
      * **The grant is answered as nearly out of time.** The URL is the store's real one and good for
      * an hour; only `expiresAt` is brought inside the renewal margin, so what the player holds is a
@@ -993,9 +993,17 @@ describe('the lock screen and the headset button drive the player', () => {
       expect(resting.paused).toBe(true);
       expect(resting.currentTime).toBeGreaterThan(19);
 
-      // The press — from the lock screen, where the ticket's member was. It swaps the grant
-      // itself, carries the position across the swap, and plays on the other side.
+      /*
+       * The press — from the lock screen, where the ticket's member was. A grant inside the margin
+       * still serves, so the press **plays at once**, inside the command: a play that waited for a
+       * renewal would run after a fetch and a `load()`, which a hidden iOS page refuses (the Apple
+       * Watch ticket, `press.ts`). With sound playing the transport is no longer at rest, and the
+       * ticker swaps the grant mid-listen, carrying the position across.
+       */
       await pressFromLockScreen(page, 'play');
+      await expect
+        .poll(async () => (await audioState(page)).paused, { timeout: 30_000 })
+        .toBe(false);
       await expect.poll(grants, { timeout: 30_000 }).toBe(2);
       await expect
         .poll(async () => (await audioState(page)).paused, { timeout: 60_000 })
@@ -1016,4 +1024,50 @@ describe('the lock screen and the headset button drive the player', () => {
       await page.context().close();
     }
   }, 240_000);
+
+  it('swaps a grant already past its expiry on the press, and plays on the other side', async () => {
+    // As above, but the first grant is answered as already dead: there is nothing to play until
+    // a fresh one arrives, so this press — and only this kind — goes through a renewal first.
+    let answered = 0;
+    const { page, requests } = await openTeaching(lockScreenId, {
+      watchMediaSession: true,
+      prepare: async (fresh) => {
+        await fresh.route(`**${API_PREFIX}${recordingPlaybackPath(lockScreenId)}`, async (route) => {
+          answered += 1;
+          if (answered > 1) {
+            await route.continue();
+            return;
+          }
+          const response = await route.fetch();
+          const grant = (await response.json()) as PlaybackGrantPayload;
+          await route.fulfill({
+            response,
+            json: { ...grant, expiresAt: new Date(Date.now() - 1_000).toISOString() },
+          });
+        });
+      },
+    });
+    const grants = () =>
+      requests.filter((request) =>
+        request.url().startsWith(`${baseUrl}${API_PREFIX}${recordingPlaybackPath(lockScreenId)}`),
+      ).length;
+    try {
+      expect(grants()).toBe(1);
+      await page.getByRole('slider', { name: 'Position' }).fill('20000');
+      await expect
+        .poll(async () => (await audioState(page)).currentTime, { timeout: 30_000 })
+        .toBeGreaterThan(19);
+
+      await pressFromLockScreen(page, 'play');
+      await expect.poll(grants, { timeout: 30_000 }).toBe(2);
+      await expect
+        .poll(async () => (await audioState(page)).paused, { timeout: 60_000 })
+        .toBe(false);
+      const after = await audioState(page);
+      expect(after.currentTime).toBeGreaterThan(19);
+      expect(after.currentTime).toBeLessThan(40);
+    } finally {
+      await page.context().close();
+    }
+  }, 180_000);
 });

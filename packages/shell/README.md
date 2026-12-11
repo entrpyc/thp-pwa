@@ -382,6 +382,47 @@ member would notice; the automated suites cannot see any of them.
    mark. Once loaded, the status bar icons are light and the top bar sits below them; the
    transport bar clears the gesture area or home indicator with no dark band between.
 
+**iOS, with a paired Apple Watch** (the watch-resume ticket; added 11 December 2026)
+
+Use a TestFlight build from the `mobile.yml` workflow, pointed at the live site, with a release
+deployed that sends the playback diagnostics (`docs/project/observability.md` § 5.2, *playback
+diagnostics*). Sign in as a test account with analytics **on** (Profile → Settings): an account
+that has opted out sends nothing, and an empty result would then mean nothing. After each step,
+bring the app to the front and leave it open for 30 seconds so queued events are sent. Then read
+the steps' events in PostHog → Activity, filtered to that account and to events starting
+`playback_`. Note the clock time of every press so the events can be matched to it.
+
+8. **Watch, short pause.** Play a teaching. Lock the phone. After 30 s, pause from the watch's Now
+   Playing. After 10 s, play from the watch. Sound returns within 3 s, and the watch shows pause.
+9. **Watch, long pause.** As 8, but wait 10 minutes locked before playing from the watch. Before
+   pressing, note whether the watch still shows the teaching.
+10. **Phone lock screen after a failed watch press.** If 8 or 9 failed, press play on the phone's
+    lock screen without unlocking. Note whether sound returns.
+11. **Watch, grant close to expiry.** Open a teaching fresh (this mints its grant), play, and pause
+    from the watch within the first minute. Leave the phone locked. At 57 minutes after opening,
+    play from the watch. Sound returns at once, and the teaching plays on past the hour mark.
+12. **Watch, grant expired.** As 11, but play from the watch at 65 minutes after opening.
+13. **Headphones control.** Repeat 8 with AirPods or a wired headset instead of the watch. This
+    is the press fixed in commit `fff78fc`, and it is the baseline the watch is compared against.
+
+What a healthy resume from the watch looks like, in order:
+
+1. `playback_command_received` with `action: play`, `visibility: hidden`, `element_paused: true`,
+   and `route: play`. In step 12 the route is `renew` instead, and no `playback_play_rejected`
+   follows.
+2. `playback_sound_checked` with `outcome: none` and a `delay_ms` near 2000.
+
+Reading a failed press:
+
+| What the events show for the failed press | What it means |
+| :--- | :--- |
+| No `playback_command_received` at all | The command never reached the page. If step 10's lock-screen press worked, the watch's command is routed differently from the lock screen's. If neither worked, iOS no longer treats the app as Now Playing, or the WebView was suspended and the command was dropped. Either way no web-only fix exists: the shell needs native audio-session and remote-command code. |
+| `action: pause` while `element_paused: true` | WebKit turned the watch's toggle into a pause because the element read as playing. The toggle hypothesis, in the form WebKit's source suggests. |
+| `route: play`, then `playback_play_rejected` with `source: press` and `reason: not_allowed` | WebKit refused `play()` even inside the command, with the page hidden. The fix is native. |
+| `route: renew`, then `playback_play_rejected` with `source: load` and `reason: not_allowed` | The press waited for a fresh grant and its later `play()` was refused. Expected only in step 12 now, since step 11 plays at once. |
+| `playback_sound_checked` with `outcome: replay` or `reload` | `play` fired but the clock did not move: the silent pipeline of commit `fff78fc`. Check whether a following `playback_play_rejected` with `source: replay` shows that the remedy itself was refused. |
+| No `playback_sound_checked` after the press, or `delay_ms` far above 2000 | The background suspended or held back the check's timer. |
+
 **Android, from a terminal**
 
 ```sh

@@ -254,6 +254,19 @@ sign-out.
 | Downloads | `download_acted` | `action` (`completed`, `removed`), `recording_id`, `series_id` | The offline manager: a download's bytes are stored, or the member removes one. A failed or cancelled download counts nothing (added 7 November 2026). |
 | Syncs | `sync_completed` | `entries` (outbox entries sent), `settled` (the server took), `downloads` (checked for revocation) | The sync `POST` answers. A round that fails sends nothing; the next reconnect tries again. |
 
+**Added 11 December 2026: playback diagnostics.** The Apple Watch ticket: in the iOS shell, a
+teaching paused from the watch's Now Playing could not be resumed from it, and no machine here can
+run iOS. These three events say which step of a remote resume failed on the next device test.
+They are not product questions and no dashboard reads them: look them up in PostHog's activity
+view, filtered to the tester's account. They are cheap, at most a handful per press, and they stay
+because the next lock-screen or watch report will need them too. All `player-context.tsx`.
+
+| Question | Event | Properties | Fires when |
+| :--- | :--- | :--- | :--- |
+| Did the device's command reach the page? | `playback_command_received` | `action` (`play`, `pause`, `stop`, `seekbackward`, `seekforward`, `seekto`), `visibility` (`visible`, `hidden`), `element_paused`, `grant_stale` (within the renewal margin or past it), `session_state` (`none`, `paused`, `playing`, the last `playbackState` declared), `route` (`play`, `arm`, `renew`, `none`), `recording_id` (`id?`) | A Media Session action handler runs. The readings are taken before the handler acts; `route` is what a press for sound then did (`client/playback/press.ts`). |
+| Did the element refuse to play? | `playback_play_rejected` | `reason` (`not_allowed`, `abort`, `not_supported`, `other`, from the error's name), `source` (`press`, `load`, `replay`), `visibility`, `recording_id` (`id?`) | `element.play()` rejects. Until this was added these rejections were swallowed. `abort` after a replay or a source swap is expected. |
+| Did the press produce sound? | `playback_sound_checked` | `outcome` (`none`, `replay`, `reload`, `leave`, see `client/playback/stall.ts`), `visibility`, `delay_ms` (how long after `play` the check actually ran), `recording_id` (`id?`) | The check two seconds after each `play` runs. A `delay_ms` far above 2000 is a background that held the timer back. |
+
 The `route` patterns are the member-area page files as they stand: `/`, `/recordings`,
 `/recordings/[id]`, `/recordings/[id]/chapters/[chapterId]`, `/series`, `/series/[id]`,
 `/now-playing`, `/notifications`, `/profile`, `/profile/downloads`, `/profile/notifications`,

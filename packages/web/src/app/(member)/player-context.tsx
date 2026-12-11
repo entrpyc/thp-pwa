@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { usePathname } from 'next/navigation';
 import {
+  MEDIA_COMMAND_ACTIONS,
   PLAYBACK_SPEED_PATH,
   RESUME_PATH,
   chapterAt,
@@ -37,6 +38,7 @@ import { SYNCED_EVENT, offlineManager } from '@/client/offline/manager';
 import { track } from '@/client/observability/analytics';
 import { shouldRenewGrant, shouldRenewPreemptively } from '@/client/playback/renewal';
 import { SOUND_CHECK_MS, soundRemedy } from '@/client/playback/stall';
+import { playRejectionReason, pressRoute, type PressRoute } from '@/client/playback/press';
 import { listenedStep, shouldWriteProgress, type ProgressEventKind } from '@/client/playback/cadence';
 import {
   SKIP_STEP_MS,
@@ -416,6 +418,36 @@ function mediaSession(): PlayerMediaSession | null {
   return navigator.mediaSession;
 }
 
+/** The page's visibility in the two words the diagnostics use: anything not visible is hidden. */
+function pageVisibility(): 'visible' | 'hidden' {
+  return typeof document !== 'undefined' && document.visibilityState === 'visible' ? 'visible' : 'hidden';
+}
+
+/** What the player last declared to the device, in the words the diagnostics use. */
+function declaredSessionState(): 'none' | 'paused' | 'playing' {
+  return mediaSession()?.playbackState ?? 'none';
+}
+
+/**
+ * `element.play()`, with a refusal **reported rather than swallowed** (the Apple Watch ticket,
+ * `press.ts`). The refusal still changes nothing: the element stays paused and the bar says so.
+ * What changes is that the next device test can see which call was refused and why.
+ */
+function playReporting(
+  element: HTMLMediaElement,
+  source: 'press' | 'load' | 'replay',
+  recordingId: string | null,
+): void {
+  void element.play().catch((caught: unknown) => {
+    track('playback_play_rejected', {
+      reason: playRejectionReason(caught),
+      source,
+      visibility: pageVisibility(),
+      recording_id: recordingId,
+    });
+  });
+}
+
 /**
  * Tell the device what is loaded ([3.2.6](docs/project/prd.md)) — or that nothing is.
  *
@@ -763,33 +795,38 @@ export function PlayerProvider({
    *
    * - **No source yet** — the grant is still on its way. The press is armed and `loadedmetadata`
    *   honours it, the same way `openAndPlay` keeps a press through that wait.
-   * - **A stale or dead grant.** The ticker leaves a transport at rest alone
-   *   (`shouldRenewPreemptively`), so a teaching paused for most of an hour is still pointed at a
-   *   URL that is about to die or has died. Playing it would play from the buffer and fail at the
-   *   next range request; renewing first swaps the source with the position in hand and plays on
-   *   the other side, which is exactly what a mid-listen renewal does. A source that has already
-   *   failed is the same case with the failure in hand.
-   * - **Otherwise, play.**
+   * - **A dead grant.** The ticker leaves a transport at rest alone (`shouldRenewPreemptively`),
+   *   so a teaching paused for over an hour is pointed at a URL that has died. Renewing first
+   *   swaps the source with the position in hand and plays on the other side. A source that has
+   *   already failed is the same case with the failure in hand.
+   * - **Otherwise, play — at once**, including on a grant close to expiry that still serves. A
+   *   play that waits for a renewal runs after a fetch and a `load()`, outside the command that
+   *   asked for it, and a hidden page is where WebKit refuses exactly that (`press.ts` has the
+   *   Apple Watch ticket). Once sound is playing, the ticker renews the grant mid-listen within
+   *   one tick, as it does for every long teaching.
    *
    * A renewal already in flight is told to play when it lands rather than being asked for again:
    * it captured `playOnLoad` when it started, which was before this press.
+   *
+   * Returns the route taken, for the diagnostics, or `null` when nothing is loaded to play.
    */
-  const requestPlay = useCallback((): void => {
+  const requestPlay = useCallback((): PressRoute | null => {
     const element = audioRef.current;
-    if (element === null || loadedRef.current === null) return;
+    const recording = loadedRef.current;
+    if (element === null || recording === null) return null;
     wantsPlay.current = true;
     soundRemedies.current = 0;
-    if (element.src === '' || renewing.current) {
-      playOnLoad.current = true;
-      return;
-    }
-    const held = grant.current;
-    const stale = held !== null && shouldRenewGrant({ expiresAt: held.expiresAt, now: Date.now() });
-    if (stale || element.error !== null) {
-      void renew();
-      return;
-    }
-    void element.play().catch(() => undefined);
+    const route = pressRoute({
+      hasSource: element.src !== '',
+      renewing: renewing.current,
+      failed: element.error !== null,
+      expiresAt: grant.current?.expiresAt ?? null,
+      now: Date.now(),
+    });
+    if (route === 'arm') playOnLoad.current = true;
+    else if (route === 'renew') void renew();
+    else playReporting(element, 'press', recording.id);
+    return route;
   }, [renew]);
 
   /**
@@ -885,7 +922,7 @@ export function PlayerProvider({
       }
       if (playOnLoad.current) {
         playOnLoad.current = false;
-        void element.play().catch(() => undefined);
+        playReporting(element, 'load', loadedRef.current?.id ?? null);
       }
       declarePosition(element);
     };
@@ -915,7 +952,7 @@ export function PlayerProvider({
      * ticket). The two remedies are the member's own pause-and-play, and the source swap a renewal
      * already does with the position in hand; `soundRemedy` decides which, and when to stop.
      */
-    const checkSound = (startedAtSeconds: number) => {
+    const checkSound = (startedAtSeconds: number, armedAt: number) => {
       soundCheck.current = null;
       const remedy = soundRemedy({
         paused: element.paused,
@@ -924,11 +961,20 @@ export function PlayerProvider({
         nowSeconds: element.currentTime,
         remedies: soundRemedies.current,
       });
+      // Every outcome is recorded, with how late the timer actually ran: a check that fires far
+      // past SOUND_CHECK_MS is a background holding timers back, which is when it matters most.
+      const recordingId = loadedRef.current?.id ?? null;
+      track('playback_sound_checked', {
+        outcome: remedy,
+        visibility: pageVisibility(),
+        delay_ms: Date.now() - armedAt,
+        recording_id: recordingId,
+      });
       if (remedy === 'none' || remedy === 'leave') return;
       soundRemedies.current += 1;
       if (remedy === 'replay') {
         element.pause();
-        void element.play().catch(() => undefined);
+        playReporting(element, 'replay', recordingId);
       } else {
         void renew();
       }
@@ -936,7 +982,8 @@ export function PlayerProvider({
     const armSoundCheck = () => {
       if (soundCheck.current !== null) clearTimeout(soundCheck.current);
       const startedAtSeconds = element.currentTime;
-      soundCheck.current = setTimeout(() => checkSound(startedAtSeconds), SOUND_CHECK_MS);
+      const armedAt = Date.now();
+      soundCheck.current = setTimeout(() => checkSound(startedAtSeconds, armedAt), SOUND_CHECK_MS);
     };
     const disarmSoundCheck = () => {
       if (soundCheck.current === null) return;
@@ -1215,7 +1262,9 @@ export function PlayerProvider({
   useEffect(() => {
     const session = mediaSession();
     if (session === null) return;
-    const bindings: readonly (readonly [MediaSessionAction, MediaSessionActionHandler])[] = [
+    type Act = (details: MediaSessionActionDetails) => PressRoute | null | void;
+    type Command = (typeof MEDIA_COMMAND_ACTIONS)[number];
+    const bindings: readonly (readonly [Command, Act])[] = [
       ['play', () => requestPlay()],
       ['pause', () => requestPause()],
       // Stopping ends the sitting where it is. The position is kept (3.2.5 — the pause writes it)
@@ -1231,10 +1280,33 @@ export function PlayerProvider({
         },
       ],
     ];
+    /*
+     * **Every command is recorded as it arrives** (the Apple Watch ticket, `press.ts`). The state
+     * is read before the handler acts, so it is what WebKit saw when it chose this action — on a
+     * toggle press it picks play or pause from the element — and the route is what a press for
+     * sound then did. A device press that leaves no event never reached the page.
+     */
+    const recorded = (action: Command, act: Act): MediaSessionActionHandler => (details) => {
+      const element = audioRef.current;
+      const held = grant.current;
+      const reading = {
+        visibility: pageVisibility(),
+        element_paused: element?.paused ?? true,
+        grant_stale: held !== null && shouldRenewGrant({ expiresAt: held.expiresAt, now: Date.now() }),
+        session_state: declaredSessionState(),
+      };
+      const route = act(details);
+      track('playback_command_received', {
+        action,
+        ...reading,
+        route: route ?? 'none',
+        recording_id: loadedRef.current?.id ?? null,
+      });
+    };
     const registered: MediaSessionAction[] = [];
-    for (const [action, handler] of bindings) {
+    for (const [action, act] of bindings) {
       try {
-        session.setActionHandler(action, handler);
+        session.setActionHandler(action, recorded(action, act));
         registered.push(action);
       } catch {
         // Not an action this browser has. The others still are.
