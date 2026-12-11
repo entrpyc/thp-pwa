@@ -165,7 +165,7 @@ describe('cutting a teaching into chapters (3.22.1, 3.22.2, 3.22.5)', () => {
   });
 
   /** 3.22.4 — cut at a length in the range, so no chapter is shorter than the floor. */
-  it('leaves no chapter shorter than fifteen minutes', async () => {
+  it('leaves no chapter shorter than five minutes', async () => {
     const job = await claimedJob({ minutes: 90 });
     await run(job);
 

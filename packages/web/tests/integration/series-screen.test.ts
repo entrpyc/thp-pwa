@@ -670,7 +670,7 @@ describe('the ways in and the way through', () => {
         'My notes',
         'My highlights',
         'All series',
-        'App tour',
+        'Release notes',
         'Report a bug',
         'My profile',
         'Sign out',

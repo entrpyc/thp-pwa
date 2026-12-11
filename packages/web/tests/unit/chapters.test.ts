@@ -51,9 +51,9 @@ function tiling(...starts: readonly number[]): ChapterView[] {
 const MINUTE = 60_000;
 
 describe('the length range chapters are cut to (3.22.4)', () => {
-  it('is fifteen to twenty-five minutes, aiming at the middle', () => {
-    expect(MIN_CHAPTER_MS).toBe(15 * MINUTE);
-    expect(MAX_CHAPTER_MS).toBe(25 * MINUTE);
+  it('is five to twelve minutes, aiming at eight', () => {
+    expect(MIN_CHAPTER_MS).toBe(5 * MINUTE);
+    expect(MAX_CHAPTER_MS).toBe(12 * MINUTE);
     expect(TARGET_CHAPTER_MS).toBeGreaterThan(MIN_CHAPTER_MS);
     expect(TARGET_CHAPTER_MS).toBeLessThan(MAX_CHAPTER_MS);
   });
@@ -66,10 +66,11 @@ describe('the length range chapters are cut to (3.22.4)', () => {
   it('says how many chapters a teaching of a given length can hold', () => {
     expect(MIN_CHAPTERS).toBe(2);
     expect(chaptersThatFit(0)).toBe(0);
-    expect(chaptersThatFit(12 * MINUTE)).toBe(0);
+    expect(chaptersThatFit(7 * MINUTE)).toBe(0);
     expect(chaptersThatFit(TARGET_CHAPTER_MS)).toBe(1);
     expect(chaptersThatFit(2 * TARGET_CHAPTER_MS)).toBe(2);
-    expect(chaptersThatFit(95 * MINUTE)).toBe(4);
+    expect(TARGET_CHAPTER_MS).toBe(8 * MINUTE);
+    expect(chaptersThatFit(95 * MINUTE)).toBe(11);
   });
 
   it('answers nothing for a length that is not a length', () => {
