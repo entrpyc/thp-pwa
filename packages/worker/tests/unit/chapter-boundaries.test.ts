@@ -112,7 +112,7 @@ describe('settling a proposed list (3.22.2, 3.22.4, 3.22.5)', () => {
    * to remove the boundary that would have created it, which lengthens the chapter *before* it —
    * rather than inventing a boundary nobody proposed.
    */
-  it('drops a boundary that arrives less than fifteen minutes after the one before', () => {
+  it('drops a boundary that arrives less than five minutes after the one before', () => {
     const settled = settleChapters(
       [proposal(0, 'First'), proposal(4 * MINUTE, 'Too soon'), proposal(30 * MINUTE, 'Third')],
       LINES,

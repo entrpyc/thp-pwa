@@ -97,20 +97,24 @@ export interface ChaptersPayload {
 // =================================================================================================
 
 /**
- * How long a chapter should be ([3.22.4](docs/project/prd.md)) — fifteen to twenty-five minutes,
- * aiming at the middle.
+ * How long a chapter should be ([3.22.4](docs/project/prd.md)) — five to twelve minutes, aiming
+ * at eight.
  *
  * Declared here rather than in the worker because two things read them: the worker, which asks the
  * model for spans in this range and refuses boundaries that would produce one below the floor, and
  * the *prompt*, which states the range to the model. A number spelled in both places is a number
  * that drifts in one of them.
  */
-export const MIN_CHAPTER_MS = 15 * 60 * 1_000;
+export const MIN_CHAPTER_MS = 5 * 60 * 1_000;
 
-export const MAX_CHAPTER_MS = 25 * 60 * 1_000;
+export const MAX_CHAPTER_MS = 12 * 60 * 1_000;
 
-/** What the generator aims at, and what a fake divides by. The middle of the range above. */
-export const TARGET_CHAPTER_MS = 20 * 60 * 1_000;
+/**
+ * What the generator aims at, and what a fake divides by. Below the middle of the range above on
+ * purpose: a chapter is a place a member jumps to, and eight minutes is short enough to find a
+ * moment in by scrubbing, while the ceiling leaves the model room to run on where a theme does.
+ */
+export const TARGET_CHAPTER_MS = 8 * 60 * 1_000;
 
 /**
  * **The fewest chapters a teaching may have** ([3.22.4](docs/project/prd.md)).
@@ -163,7 +167,7 @@ export function isInChapter(chapter: ChapterView, offsetMs: number): boolean {
  * Callers draw nothing in either case rather than guessing at the first chapter, because the
  * transport naming a chapter that is not playing is worse than it naming none.
  *
- * A linear scan: a teaching holds four or five chapters, and an index over five entries is more
+ * A linear scan: a teaching holds up to a dozen chapters, and an index over a dozen entries is more
  * code than the loop it replaces.
  */
 export function chapterAt(

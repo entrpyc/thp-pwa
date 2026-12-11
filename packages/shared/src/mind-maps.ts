@@ -44,8 +44,9 @@ export interface MindMapNode {
 export const MIND_MAP_MAX_DEPTH = 4;
 
 /**
- * The most chapters a map holds under its root. Chapters run fifteen to twenty-five minutes
- * ([3.22.4](docs/project/prd.md)), so this is a four-hour teaching — far past anything recorded.
+ * The most chapters a map holds under its root. Chapters run five to twelve minutes
+ * ([3.22.4](docs/project/prd.md)), aiming at eight, so this is a two-hour teaching at the target —
+ * past anything recorded, though a ninety-minute one cut at the five-minute floor would reach it.
  */
 export const MIND_MAP_MAX_CHAPTERS = 16;
 

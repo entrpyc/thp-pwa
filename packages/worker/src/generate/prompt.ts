@@ -294,7 +294,7 @@ export const OFFSET_NOTE =
  * call with a different instruction, and sharing a version would make "which prompt produced this"
  * unanswerable the first time either changes without the other.
  */
-export const CHAPTER_PROMPT_VERSION = 'chapters-2';
+export const CHAPTER_PROMPT_VERSION = 'chapters-3';
 
 /** The tool the model is forced to call for a chapter list. */
 export const CHAPTER_TOOL_NAME = 'record_chapters';
@@ -321,7 +321,7 @@ export const CHAPTER_SYSTEM_PROMPT =
  * ([3.22.5](docs/project/prd.md)).
  *
  * What it does **not** state is what to do when the teaching is too short — because it does not
- * need to: a model asked for chapters of fifteen to twenty-five minutes on a twelve-minute teaching
+ * need to: a model asked for chapters of five to twelve minutes on a seven-minute teaching
  * has nowhere to put two, and the handler drops a list of one regardless
  * ([3.22.4](docs/project/prd.md)). Telling the model a rule the handler already enforces would put
  * the requirement in two places, one of which is a sentence a model may ignore.

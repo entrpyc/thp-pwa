@@ -82,11 +82,13 @@ export const MINIMAX_USD_PER_MILLION_OUTPUT = 1.2;
 export const MINIMAX_MAX_OUTPUT_TOKENS = 4096;
 
 /**
- * Enough room for the chapters of a ninety-minute teaching — five titles and five summaries of a
- * few sentences — and no more. Its own ceiling rather than the draft's, because a ceiling sized for
- * a two-paragraph summary says nothing about a list of boundaries.
+ * Enough room for the chapters of a ninety-minute teaching cut at the five-minute floor — eighteen
+ * titles and eighteen summaries of a few sentences, near a hundred tokens each — and no more. Its
+ * own ceiling rather than the draft's, because a ceiling sized for a two-paragraph summary says
+ * nothing about a list of boundaries. The reflection call reads it too: one question per chapter
+ * grows with the same list.
  */
-export const MINIMAX_MAX_CHAPTER_TOKENS = 2048;
+export const MINIMAX_MAX_CHAPTER_TOKENS = 4096;
 
 /**
  * Ten minutes. Well past the seconds a single completion takes, and a ceiling rather than an
