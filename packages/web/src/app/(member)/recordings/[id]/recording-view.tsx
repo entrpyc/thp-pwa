@@ -32,6 +32,7 @@ import {
   ReflectionIcon,
   RelatedIcon,
   ScriptureIcon,
+  SearchIcon,
   TranscriptIcon,
 } from './tab-icons';
 import { NotesIcon } from '../../notes/notes-icon';
@@ -42,7 +43,17 @@ import { TagLabels } from '../../tag-labels';
 import styles from '../../screens.module.css';
 
 /** The strip's tabs, by the name each takes in the address (`?tab=chapters`). */
-const TABS = ['notes', 'about', 'reflection', 'chapters', 'scripture', 'transcript', 'mindmap', 'related'] as const;
+const TABS = [
+  'notes',
+  'about',
+  'reflection',
+  'chapters',
+  'scripture',
+  'transcript',
+  'mindmap',
+  'related',
+  'search',
+] as const;
 
 /** The strip is single-select: opening one tab closes the others, and `null` is all closed. */
 type OpenTab = (typeof TABS)[number] | null;
@@ -56,9 +67,9 @@ type OpenTab = (typeof TABS)[number] | null;
  *   `pages/chapter.png` draws it, with the back control over it (scope prd 3.2.3, 3.2.7). The
  *   cover is the *series'* — a recording has none of its own — so every teaching in one study
  *   shows the same picture, and a teaching in no series keeps the flat band (scope prd 3.2.6).
- * - **A tab strip holding the reference's five tabs and three more** — `Notes`, `About`,
- *   `Reflection`, `Chapters`, `Scripture`, `Transcript`, `Mindmap`, `Related` — each drawn when the
- *   teaching has something behind it: `Chapters` arrived with [3.22.10](docs/project/prd.md) and
+ * - **A tab strip holding the reference's five tabs and four more** — `Notes`, `About`,
+ *   `Reflection`, `Chapters`, `Scripture`, `Transcript`, `Mindmap`, `Related`, `Search` — each drawn
+ *   when the teaching has something behind it: `Chapters` arrived with [3.22.10](docs/project/prd.md) and
  *   `Mindmap` with [3.8.3](docs/project/prd.md). `About` holds the description and the summary —
  *   description first, then summary, which is what a member reads in: the chosen line about the
  *   teaching, then what was said in it — and is drawn only when the teaching has either.
@@ -87,9 +98,12 @@ type OpenTab = (typeof TABS)[number] | null;
  *   opened, because the transport names the chapter playing on every screen
  *   ([3.22.16](docs/project/prd.md)) — so, like the notes, the panel draws something the page
  *   already holds.
- * - **A search box over the strip** ([3.10.12](docs/project/prd.md)) — the library's search,
- *   scoped to this teaching, as you type; a result plays from its moment and the page stays
- *   (`recording-search.tsx`).
+ * - **`Search` is a tab of its own, last in the strip and always drawn**
+ *   ([3.10.12](docs/project/prd.md)) — the library's search, scoped to this teaching, as you
+ *   type; a result plays from its moment and the page stays (`recording-search.tsx`). It was a
+ *   box above the strip at first; the operator moved it into a tab, so the page opens on the
+ *   teaching rather than on a field, and looking something up is a destination like the others.
+ *   What was typed is kept while another tab is open, so coming back finds the same results.
  * - **No download control.** Deferred; dropped rather than disabled.
  * - **Coming back from a chapter lands where the member left**: the `Chapters` tab open and the
  *   list at the offset it had when the row was pressed. The open tab is in the address and the
@@ -165,11 +179,28 @@ export function RecordingScreen({
   const [floorPx, setFloorPx] = useState(0);
 
   /**
+   * **What is typed in the `Search` tab, kept here rather than in the panel**
+   * ([3.10.12](docs/project/prd.md)). The panel is unmounted when another tab opens, as every
+   * panel is; a member who presses a result, reads the transcript around it and comes back should
+   * find the search they left. The same query asked again is answered from the server's cache, so
+   * coming back spends nothing. Held against the teaching it was typed on, so another teaching
+   * starts with an empty box.
+   */
+  const [searchDraft, setSearchDraft] = useState({ recordingId, text: '' });
+  const searchText = searchDraft.recordingId === recordingId ? searchDraft.text : '';
+  /** Whether the search field takes the focus when its panel mounts: only after a press on the tab. */
+  const [focusSearch, setFocusSearch] = useState(false);
+
+  /**
    * Read the panel area's height **before** the swap, which is the only moment it can be read: one
    * render later the outgoing panel is gone and its height with it.
    */
   const chooseTab = (next: OpenTab) => {
     setFloorPx(panelRegion.current?.getBoundingClientRect().height ?? 0);
+    // A press on `Search` is a member about to type, so the field takes the focus. A page that
+    // opens on `?tab=search` does not: nobody pressed anything, and on a phone the focus is a
+    // keyboard over half the screen.
+    setFocusSearch(next === 'search' && openTab !== 'search');
     // An open is counted; the same press closing the tab is not (observability.md § 5.2).
     if (next !== null && openTab !== next) {
       track('tab_opened', { tab: next, surface: 'recording', recording_id: recordingId });
@@ -446,14 +477,6 @@ export function RecordingScreen({
           </header>
 
           {/*
-            **Search inside this teaching** ([3.10.12](docs/project/prd.md)), above the strip
-            rather than a tab in it: it searches what the tabs hold, so it sits over all of them,
-            and the two-column grid has no room for a ninth tile that would only open a box.
-            Keyed on the teaching, so moving to another one starts with an empty box.
-          */}
-          <RecordingSearch key={recordingId} recording={recording} />
-
-          {/*
             `pages/recording.png`'s strip, same pill shape and same spacing. The order is `Notes`,
             then `About`, then `Chapters`, then `Scripture` — the reference draws `Scripture` first,
             but `Notes` is the tab a member returns to and the one entry that is always there, so it
@@ -631,6 +654,23 @@ export function RecordingScreen({
                 Related
               </button>
             ) : null}
+            {/*
+              `Search` — the library's search over this one teaching ([3.10.12](docs/project/prd.md))
+              — last, and **always drawn**, as `Transcript` is: every published teaching has words
+              to search, and the panel states the empty and offline cases itself.
+            */}
+            <button
+              className={styles.tabTile}
+              type="button"
+              role="tab"
+              aria-selected={openTab === 'search'}
+              onClick={() => chooseTab('search')}
+            >
+              <span className={styles.tabTileIcon}>
+                <SearchIcon size={22} />
+              </span>
+              Search
+            </button>
           </div>
 
           {/*
@@ -692,6 +732,17 @@ export function RecordingScreen({
 
               {openTab === 'related' && hasRelated && relatedGroups !== null ? (
                 <RelatedTeachings groups={relatedGroups} />
+              ) : null}
+
+              {/* Keyed on the teaching, so moving to another one starts with an empty box. */}
+              {openTab === 'search' ? (
+                <RecordingSearch
+                  key={recordingId}
+                  recording={recording}
+                  initialQuery={searchText}
+                  onQueryChange={(text) => setSearchDraft({ recordingId, text })}
+                  autoFocus={focusSearch}
+                />
               ) : null}
             </div>
           )}

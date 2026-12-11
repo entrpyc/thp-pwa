@@ -90,6 +90,16 @@ export function MindmapIcon({ size = 20 }: { size?: number }) {
   );
 }
 
+/** *Search* — a magnifier. */
+export function SearchIcon({ size = 20 }: { size?: number }) {
+  return (
+    <Icon size={size}>
+      <circle cx="11" cy="11" r="6.5" />
+      <path d="m16 16 4.5 4.5" />
+    </Icon>
+  );
+}
+
 /** *Related* — two chain links. */
 export function RelatedIcon({ size = 20 }: { size?: number }) {
   return (

@@ -221,13 +221,15 @@ describe('the recording page at /recordings/[id]', () => {
        */
       const strip = page.getByRole('tablist', { name: 'Teaching contents' });
       expect(await strip.count()).toBe(1);
-      // Three: `Notes`, `About` for a teaching that has a description or a summary to show, and
+      // Four: `Notes`, `About` for a teaching that has a description or a summary to show,
       // `Transcript`, which is back in the strip for every teaching — it was hidden for a while,
-      // and the transcript screen's own suite covers what is behind it.
-      expect(await strip.getByRole('tab').count()).toBe(3);
+      // and the transcript screen's own suite covers what is behind it — and `Search` (3.10.12),
+      // drawn for every teaching as `Transcript` is.
+      expect(await strip.getByRole('tab').count()).toBe(4);
       expect(await strip.getByRole('tab', { name: 'Notes' }).count()).toBe(1);
       expect(await strip.getByRole('tab', { name: 'About' }).count()).toBe(1);
       expect(await strip.getByRole('tab', { name: 'Transcript' }).count()).toBe(1);
+      expect(await strip.getByRole('tab', { name: 'Search' }).count()).toBe(1);
       for (const absent of ['Chapter', 'Scripture', 'Mindmap', 'Related', 'Download']) {
         expect(await page.getByRole('tab', { name: absent, exact: true }).count(), absent).toBe(0);
       }
@@ -394,14 +396,13 @@ describe('the top navigation', () => {
       // destination now, which is exactly
       // what dropping rather than disabling was for. The rest stay deferred.
       expect(await page.getByText('All chapters', { exact: false }).count()).toBe(0);
-      // The one search on this page is the teaching's own box (3.10.12), a live destination: no
-      // other control or entry anywhere in the chrome says Search.
-      const ownSearch = page.getByRole('region', { name: 'Search this teaching' });
-      expect(await page.getByText('Search', { exact: false }).count()).toBe(
-        await ownSearch.getByText('Search', { exact: false }).count(),
-      );
-      expect(await page.getByRole('searchbox').count()).toBe(1);
-      expect(await ownSearch.getByRole('searchbox').count()).toBe(1);
+      // The one search on this page is the teaching's own Search tab (3.10.12), a live
+      // destination: no other control or entry anywhere in the chrome says Search, and there is no
+      // box until the tab is pressed.
+      const ownSearch = page.getByRole('tablist', { name: 'Teaching contents' }).getByRole('tab', { name: 'Search' });
+      expect(await ownSearch.count()).toBe(1);
+      expect(await page.getByText('Search', { exact: false }).count()).toBe(1);
+      expect(await page.getByRole('searchbox').count()).toBe(0);
       // Nothing in the chrome is disabled, which is the half of the decision a count of absent
       // labels cannot make: the menu carries live destinations only. (The transport's scrubber is
       // disabled until the element reports a duration, and that is a transport state rather than a

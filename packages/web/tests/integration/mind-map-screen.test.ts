@@ -187,20 +187,20 @@ afterAll(async () => {
 // =================================================================================================
 
 describe('the Mindmap tab on the recording page', () => {
-  it('draws Mindmap last in the strip for a teaching with an approved map, and not at all without one', async () => {
+  it('draws Mindmap after Transcript in the strip for a teaching with an approved map, and not at all without one', async () => {
     const { page } = await openTeaching(mappedId);
     try {
       // `Chapters` arrives once the chapter list is fetched, so the strip is read once it has.
       await expect
         .poll(() => tabNames(page, 'Teaching contents'), { timeout: 30_000 })
-        .toEqual(['Notes', 'Chapters', 'Transcript', 'Mindmap']);
+        .toEqual(['Notes', 'Chapters', 'Transcript', 'Mindmap', 'Search']);
     } finally {
       await page.context().close();
     }
 
     const bare = await openTeaching(bareId);
     try {
-      expect(await tabNames(bare.page, 'Teaching contents')).toEqual(['Notes', 'Transcript']);
+      expect(await tabNames(bare.page, 'Teaching contents')).toEqual(['Notes', 'Transcript', 'Search']);
       expect(await panelOf(bare.page).count()).toBe(0);
     } finally {
       await bare.page.context().close();

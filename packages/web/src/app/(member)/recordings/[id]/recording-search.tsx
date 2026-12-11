@@ -26,13 +26,15 @@ import styles from './recording-search.module.css';
  * **Search inside this teaching** ([3.10.12](docs/project/prd.md)) — the library's search, scoped
  * by `?recording=` to the teaching in front of the member.
  *
- * **Where it sits: between the heading and the tab strip, not as a ninth tab.** It searches what
- * the tabs hold — the transcript, the chapters, the notes — so it is above all of them rather than
- * inside one, and a member reaches it without first choosing where to look. The strip is a grid of
- * two columns that already runs to four rows; a ninth tile would sit alone on a fifth, and a tab
- * that opens a box is a press spent on what the box could be. The field is the reference's pill
- * (`pages/recording.png` draws one over its list): magnifier left, the clear control right. With
- * nothing typed it is one line, and the page below it is unchanged.
+ * **Where it sits: behind the `Search` tab, the last in the strip.** It was a box between the
+ * heading and the strip at first; the operator moved it into a tab of its own, so the page opens
+ * on the teaching and searching it is a destination like the transcript or the chapters. The
+ * field is the reference's pill (`pages/recording.png` draws one over its list): magnifier left,
+ * the clear control right. A press on the tab puts the focus in it.
+ *
+ * **What was typed outlives the panel.** The panel is unmounted when another tab opens, so the
+ * page holds the text (`initialQuery`, `onQueryChange`) and a member who comes back finds the
+ * search they left — answered from the server's cache, which spends nothing.
  *
  * **As you type, but not per keystroke.** Every search spends one provider call and one unit of
  * `SEARCH_BUDGET_PER_HOUR`, so the box waits for a pause of `RECORDING_SEARCH_DEBOUNCE_MS` and for
@@ -68,14 +70,37 @@ function normalise(text: string): string {
   return text.trim().replace(/\s+/g, ' ');
 }
 
-export function RecordingSearch({ recording }: { recording: RecordingView }) {
+export function RecordingSearch({
+  recording,
+  initialQuery = '',
+  onQueryChange,
+  autoFocus = false,
+}: {
+  recording: RecordingView;
+  /** What the box holds when the panel mounts: the text left in it before another tab was opened. */
+  initialQuery?: string;
+  /** Told every change to the box, so the page can hand the text back as `initialQuery`. */
+  onQueryChange?: (text: string) => void;
+  /** Whether the field takes the focus on mount: true after a press on the tab, false on a page load. */
+  autoFocus?: boolean;
+}) {
   const player = usePlayer();
   const offline = useOffline();
   const recordingId = recording.id;
 
-  const [draft, setDraft] = useState('');
-  /** The query being answered; `''` is none. Set by the pause after typing, or by Enter. */
-  const [asked, setAsked] = useState('');
+  const [draft, setDraftText] = useState(initialQuery);
+  /**
+   * The query being answered; `''` is none. Set by the pause after typing, or by Enter — and, on
+   * the way back to the tab, by the text that was left in the box, with no pause to wait out.
+   */
+  const [asked, setAsked] = useState(() => {
+    const left = normalise(initialQuery);
+    return left.length >= RECORDING_SEARCH_MIN_LENGTH ? left : '';
+  });
+  const setDraft = (text: string) => {
+    setDraftText(text);
+    onQueryChange?.(text);
+  };
   const [outcome, setOutcome] = useState<Outcome>({ status: 'idle' });
   const input = useRef<HTMLInputElement | null>(null);
 
@@ -204,6 +229,8 @@ export function RecordingSearch({ recording }: { recording: RecordingView }) {
             placeholder="Search this teaching"
             autoComplete="off"
             enterKeyHint="search"
+            // Only after a press on the Search tab; a page opened on it leaves the focus alone.
+            autoFocus={autoFocus}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={onKeyDown}
           />

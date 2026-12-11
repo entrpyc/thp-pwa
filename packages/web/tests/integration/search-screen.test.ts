@@ -378,7 +378,7 @@ describe('the two empty states (3.10.11)', () => {
 });
 
 describe('searching inside one teaching (3.10.12)', () => {
-  /** The recording page, signed in, with every scoped search request counted. */
+  /** The recording page with its Search tab open, signed in, with every scoped search request counted. */
   async function onTheTeaching(): Promise<{ page: Page; asked: () => number }> {
     const page = await signedInPage();
     let asked = 0;
@@ -386,12 +386,50 @@ describe('searching inside one teaching (3.10.12)', () => {
       if (new URL(route.request().url()).searchParams.get('recording') === recordingId) asked += 1;
       return route.continue();
     });
-    await page.goto(`${baseUrl}${recordingPagePath(recordingId)}`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${baseUrl}${recordingPagePath(recordingId)}?tab=search`, { waitUntil: 'domcontentloaded' });
     await expect
       .poll(() => page.getByRole('searchbox', { name: 'Search this teaching' }).isVisible(), { timeout: 30_000 })
       .toBe(true);
     return { page, asked: () => asked };
   }
+
+  it('lives behind a Search tab: no box until the tab is pressed, and the press puts the cursor in it', async () => {
+    const page = await signedInPage();
+    await page.goto(`${baseUrl}${recordingPagePath(recordingId)}`, { waitUntil: 'domcontentloaded' });
+    const strip = page.getByRole('tablist', { name: 'Teaching contents' });
+    const tab = strip.getByRole('tab', { name: 'Search' });
+    await expect.poll(() => tab.count(), { timeout: 30_000 }).toBe(1);
+    // The page opens on the teaching, not on a field.
+    expect(await page.getByRole('searchbox').count()).toBe(0);
+    // Last in the strip.
+    expect((await strip.getByRole('tab').last().innerText()).trim()).toBe('Search');
+
+    await tab.click();
+    const box = page.getByRole('searchbox', { name: 'Search this teaching' });
+    await expect.poll(() => box.isVisible(), { timeout: 30_000 }).toBe(true);
+    expect(await tab.getAttribute('aria-selected')).toBe('true');
+    expect(await box.evaluate((element) => element === document.activeElement)).toBe(true);
+    expect(new URL(page.url()).searchParams.get('tab')).toBe('search');
+    await page.context().close();
+  });
+
+  it('keeps what was typed while another tab is open, and asks the server nothing new on the way back', async () => {
+    const { page } = await onTheTeaching();
+    const strip = page.getByRole('tablist', { name: 'Teaching contents' });
+    const box = page.getByRole('searchbox', { name: 'Search this teaching' });
+    await box.fill(LINES[1] ?? '');
+    await box.press('Enter');
+    const results = page.getByRole('list', { name: 'Results in this teaching' });
+    await expect.poll(() => results.isVisible(), { timeout: 30_000 }).toBe(true);
+
+    await strip.getByRole('tab', { name: 'Transcript' }).click();
+    await expect.poll(() => page.getByRole('searchbox').count()).toBe(0);
+
+    await strip.getByRole('tab', { name: 'Search' }).click();
+    await expect.poll(() => results.isVisible(), { timeout: 30_000 }).toBe(true);
+    expect(await box.inputValue()).toBe(LINES[1] ?? '');
+    await page.context().close();
+  });
 
   it('searches as the member types, once per pause, and prints this teaching’s moments with the words marked', async () => {
     const { page, asked } = await onTheTeaching();
@@ -410,7 +448,7 @@ describe('searching inside one teaching (3.10.12)', () => {
     expect(boldWords).toContain('sheep');
     // Nothing from another teaching: the teaching's own title is not repeated on its own rows.
     expect(await results.textContent()).not.toContain(TITLE);
-    // The tabs are still there under the results.
+    // The strip is still there above the results.
     expect(await page.getByRole('tablist', { name: 'Teaching contents' }).isVisible()).toBe(true);
     await page.context().close();
   });

@@ -164,16 +164,18 @@ afterAll(async () => {
 // =================================================================================================
 
 describe('the recording page carries the tab strip and the transcript under it', () => {
-  it('holds the two tabs that have data, and drops the three that do not', async () => {
+  it('holds the three tabs that have data, and drops the three that do not', async () => {
     const { page } = await openTeaching(recordingId);
     try {
       const strip = page.getByRole('tablist', { name: 'Teaching contents' });
       await expect.poll(() => strip.count(), { timeout: 30_000 }).toBe(1);
       // The strip shipped in Story 5 holding `Transcript` alone; the notes scope gave it `Notes`
-      // beside it. The three that still lead nowhere are dropped rather than rendered disabled.
-      expect(await strip.getByRole('tab').count()).toBe(2);
+      // beside it, and 3.10.12 added `Search`, drawn for every teaching. The three that still lead
+      // nowhere are dropped rather than rendered disabled.
+      expect(await strip.getByRole('tab').count()).toBe(3);
       expect(await strip.getByRole('tab', { name: 'Transcript' }).count()).toBe(1);
       expect(await strip.getByRole('tab', { name: 'Notes' }).count()).toBe(1);
+      expect(await strip.getByRole('tab', { name: 'Search' }).count()).toBe(1);
       for (const deferred of ['Chapter', 'Scripture', 'Mindmap']) {
         expect(await page.getByRole('tab', { name: deferred }).count(), deferred).toBe(0);
       }

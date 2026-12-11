@@ -62,7 +62,17 @@ export const MAX_ANALYTICS_TITLE_LENGTH = 200;
 export const ANALYTICS_INSTALL_SOURCES = ['browser', 'pwa', 'ios_store', 'android_store'] as const;
 export type AnalyticsInstallSource = (typeof ANALYTICS_INSTALL_SOURCES)[number];
 
-const TABS = ['about', 'reflection', 'chapters', 'scripture', 'notes', 'transcript', 'mindmap', 'related'] as const;
+const TABS = [
+  'about',
+  'reflection',
+  'chapters',
+  'scripture',
+  'notes',
+  'transcript',
+  'mindmap',
+  'related',
+  'search',
+] as const;
 const TAB_SURFACES = ['recording', 'chapter'] as const;
 const NOTIFICATION_CHANNELS = ['in_app', 'push'] as const;
 
@@ -85,7 +95,7 @@ export const HIGHLIGHT_ACTIONS = ['added', 'removed', 'revisited'] as const;
  */
 export const HIGHLIGHT_TARGETS = ['note', 'moment', 'chapter', 'recording'] as const;
 export const SEARCH_RESULT_ACTIONS = ['link', 'play'] as const;
-/** Where a search ran: the library page, or the box on one teaching's page (prd 3.10.12). */
+/** Where a search ran: the library page, or the Search tab on one teaching's page (prd 3.10.12). */
 export const SEARCH_SCOPES = ['library', 'recording'] as const;
 /** The search's per-teaching cap, as words so the enum rule holds. */
 export const SEARCH_PER_TEACHING_WORDS = ['one', 'three', 'all'] as const;

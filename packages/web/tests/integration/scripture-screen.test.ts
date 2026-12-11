@@ -196,7 +196,7 @@ describe('the Scripture tab on the recording page', () => {
     try {
       // Three entries: `Transcript` is back in the strip, after `Scripture`. `Scripture` still sits
       // after `Notes` for the reason above — what changed is what follows it, not where it is.
-      expect(await tabNames(page)).toEqual(['Notes', 'Scripture', 'Transcript']);
+      expect(await tabNames(page)).toEqual(['Notes', 'Scripture', 'Transcript', 'Search']);
     } finally {
       await page.context().close();
     }
@@ -206,7 +206,7 @@ describe('the Scripture tab on the recording page', () => {
   it('leaves the tab out altogether for a teaching that cites nothing', async () => {
     const { page } = await openTeaching(bareId);
     try {
-      expect(await tabNames(page)).toEqual(['Notes', 'Transcript']);
+      expect(await tabNames(page)).toEqual(['Notes', 'Transcript', 'Search']);
       expect(await page.getByRole('tab', { name: 'Scripture' }).count()).toBe(0);
       // Not merely unselected: nothing on the page mentions it, and nothing was fetched for it.
       expect(await panelOf(page).count()).toBe(0);

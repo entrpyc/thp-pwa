@@ -255,15 +255,16 @@ describe('the recording page carries a Notes tab', () => {
     try {
       const strip = page.getByRole('tablist', { name: 'Teaching contents' });
       /*
-       * Two tabs, and this one leads. `Transcript` is back in the strip after a spell hidden; this
-       * teaching cites nothing and has no chapters, so the pair is the whole strip. That `Notes`
+       * Three tabs, and this one leads. `Transcript` is back in the strip after a spell hidden and
+       * `Search` (3.10.12) is drawn for every teaching; this teaching cites nothing and has no
+       * chapters, so the three are the whole strip. That `Notes`
        * *leads* is the claim, and the single-select behaviour is proved against `Scripture` in
        * `scripture-screen.test.ts`, on a teaching that has both.
        */
-      expect(await strip.getByRole('tab').count()).toBe(2);
+      expect(await strip.getByRole('tab').count()).toBe(3);
       expect(
         (await strip.getByRole('tab').allInnerTexts()).map((text) => text.replace(/[^A-Za-z]/g, '')),
-      ).toEqual(['Notes', 'Transcript']);
+      ).toEqual(['Notes', 'Transcript', 'Search']);
 
       // Open with the page, rather than waiting to be pressed — the one tab that is.
       expect(await page.getByRole('tab', { name: 'Notes' }).getAttribute('aria-selected')).toBe(
