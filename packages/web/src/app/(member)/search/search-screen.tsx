@@ -12,16 +12,13 @@ import {
   SEARCH_KIND_ORDER,
   SEARCH_PER_TEACHING_OPTIONS,
   SEARCHABLE_KINDS,
-  WORDS_MATCH_LABEL,
   chapterPagePath,
   formatTimecode,
-  meaningLabel,
   readSearchControls,
   readSearchRequest,
   recordingPagePath,
   searchPagePath,
   searchPath,
-  splitMarkedPassage,
   type SearchControls,
   type SearchHit,
   type SearchPayload,
@@ -32,6 +29,7 @@ import { ApiClientError, apiFetch } from '@/client/api-client';
 import { track } from '@/client/observability/analytics';
 import { useBreadcrumbTrail, usePlayer, type LoadedRecording } from '../player-context';
 import screen from '../screens.module.css';
+import { HitBody, Scores } from './search-hit';
 import styles from './search.module.css';
 
 /**
@@ -69,21 +67,6 @@ import styles from './search.module.css';
  * library. A third thing that is neither: the search ran on words alone because the provider did
  * not answer, which is a notice over results rather than an empty state.
  */
-
-const DAY = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-
-function formatDay(iso: string): string {
-  const parsed = new Date(`${iso.slice(0, 10)}T00:00:00Z`);
-  return Number.isNaN(parsed.getTime()) ? iso : DAY.format(parsed);
-}
-
-const KIND_LABEL: Record<SearchHit['kind'], string> = {
-  segment: 'Recording',
-  chapter: 'Chapter',
-  note: 'Note',
-  summary: 'Summary',
-  recording: 'Teaching',
-};
 
 type Outcome =
   | { readonly status: 'idle' }
@@ -125,7 +108,7 @@ export function SearchScreen() {
   const controlsCheck = readSearchControls(params);
   const controls: SearchControls = controlsCheck.ok ? controlsCheck.controls : DEFAULT_SEARCH_CONTROLS;
   const check = readSearchRequest(params);
-  const request: SearchRequest = { ...controls, query };
+  const request: SearchRequest = { ...controls, query, recordingId: null };
 
   const [draft, setDraft] = useState(query);
   const [outcome, setOutcome] = useState<Outcome>({ status: 'idle' });
@@ -155,6 +138,7 @@ export function SearchScreen() {
           // The shape of the search and the size of the answer — never the words.
           const { kinds, blend, perTeaching } = check.request;
           track('search_submitted', {
+            scope: 'library',
             blend,
             per_teaching: perTeaching === 1 ? 'one' : perTeaching === 3 ? 'three' : 'all',
             kind_segment: kinds.includes('segment'),
@@ -452,70 +436,5 @@ export function SearchScreen() {
         </>
       ) : null}
     </>
-  );
-}
-
-/** One row's content, the same inside a chapter's link and a recording's. */
-function HitBody({ hit }: { hit: SearchHit }) {
-  const { recording } = hit;
-  const meta = [recording.series?.title ?? null, formatDay(recording.recordedAt)]
-    .filter((part): part is string => part !== null)
-    .join(' · ');
-  const labels: string[] = [];
-  if (hit.matchedBy.includes('meaning') && hit.similarity !== null) labels.push(meaningLabel(hit.similarity));
-  if (hit.matchedBy.includes('words')) labels.push(WORDS_MATCH_LABEL);
-  return (
-    <>
-      <span className={styles.hitHead} data-has-time={hit.startMs === null ? undefined : ''}>
-        <span className={styles.hitKind}>{KIND_LABEL[hit.kind]}</span>
-      </span>
-      <span className={styles.hitTitle}>{recording.title}</span>
-      <span className={styles.hitMeta}>{meta}</span>
-      <span className={styles.passage}>
-        {hit.before === null ? null : <span className={styles.context}>{hit.before} </span>}
-        <span className={styles.match}>
-          {splitMarkedPassage(hit.passageMarked).map((run, index) =>
-            run.matched ? (
-              <strong key={index} className={styles.term}>
-                {run.text}
-              </strong>
-            ) : (
-              <span key={index}>{run.text}</span>
-            ),
-          )}
-        </span>
-        {hit.after === null ? null : <span className={styles.context}> {hit.after}</span>}
-      </span>
-      {labels.length > 0 ? (
-        <span className={styles.matchLabels} data-testid="match-labels">
-          {labels.map((label) => (
-            <span key={label} className={styles.matchLabel}>
-              {label}
-            </span>
-          ))}
-        </span>
-      ) : null}
-    </>
-  );
-}
-
-/** The raw numbers, for an operator. Drawn only when the payload says the actor may see them. */
-function Scores({ hit }: { hit: SearchHit }) {
-  const { scores } = hit;
-  const fixed = (value: number | null, places: number) => (value === null ? '—' : value.toFixed(places));
-  return (
-    <details className={styles.scores} data-testid="scores">
-      <summary className={styles.scoresSummary}>Scores</summary>
-      <dl className={styles.scoresList}>
-        <dt>Vector rank</dt>
-        <dd>{scores.vectorRank ?? '—'}</dd>
-        <dt>Text rank</dt>
-        <dd>{scores.textRank ?? '—'}</dd>
-        <dt>Similarity</dt>
-        <dd>{fixed(scores.similarity, 3)}</dd>
-        <dt>Fused score</dt>
-        <dd>{fixed(scores.score, 5)}</dd>
-      </dl>
-    </details>
   );
 }

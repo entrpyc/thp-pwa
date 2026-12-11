@@ -1,0 +1,148 @@
+/*
+ * Search inside this teaching ([3.10.12](docs/project/prd.md)) — the style guide's search input:
+ * a full-width pill on the raised surface, the magnifier left in the icon purple, the placeholder
+ * dim. The results are the library's result cards (`search/search.module.css`), unchanged but for
+ * the whole card being the play control.
+ */
+
+.region {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.form {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.field {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.icon {
+  position: absolute;
+  left: var(--space-4);
+  display: inline-flex;
+  color: var(--color-primary-icon);
+  pointer-events: none;
+}
+
+.input {
+  width: 100%;
+  min-height: 44px;
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  /* Room for the magnifier on the left and the clear control on the right. */
+  padding: var(--space-3) calc(var(--space-4) + var(--space-8)) var(--space-3) calc(var(--space-4) + var(--space-6));
+  color: var(--color-text);
+  font-family: inherit;
+  font-size: var(--fs-body);
+}
+
+.input::placeholder {
+  color: var(--color-text-dim);
+}
+
+.input:focus-visible {
+  outline: none;
+  border-color: var(--color-primary-icon);
+}
+
+/* The platform's own clear glyph is replaced by ours, which is the same size on every device. */
+.input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+/* The style guide's icon button: an outlined circle, the icon purple. */
+.clear {
+  position: absolute;
+  right: var(--space-2);
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  color: var(--color-primary-icon);
+  font-family: inherit;
+  font-size: 1.125rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.clear:hover {
+  border-color: var(--color-border-strong);
+}
+
+.clear:focus-visible {
+  outline: 2px solid var(--color-primary-icon);
+  outline-offset: 2px;
+}
+
+/* Offline: a status, not a failure — the quiet voice on the raised surface. */
+.notice {
+  margin: 0;
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+  font-size: var(--fs-meta);
+  color: var(--color-text-muted);
+}
+
+/* The library's card, as a button: the platform's button drawing taken away. */
+.hitButton {
+  width: 100%;
+  background: transparent;
+  border: none;
+  text-align: left;
+  font-family: inherit;
+  font-size: inherit;
+  cursor: pointer;
+}
+
+.hitButton:focus-visible {
+  outline: 2px solid var(--color-primary-icon);
+  outline-offset: -2px;
+}
+
+/* The moment, where the library draws its play pill — here part of the one control, not its own. */
+.moment {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-4);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  padding: var(--space-1) var(--space-3);
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  color: var(--color-text);
+  font-size: var(--fs-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.hitButton:hover .moment {
+  border-color: var(--color-primary-icon);
+}
+
+.srOnlyInline {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

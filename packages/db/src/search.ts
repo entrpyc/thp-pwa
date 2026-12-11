@@ -54,6 +54,17 @@ import { embeddingVisibleTo } from './visibility';
  *    {@link SEARCH_MARK_START} and {@link SEARCH_MARK_END} — characters the page splits on, never
  *    HTML. The context lines are never marked.
  *
+ * **One teaching** ([3.10.12](docs/project/prd.md)). {@link SearchQuery.recordingId} narrows both
+ * arms to one recording, inside the shared candidate clause beside visibility and the kinds, so
+ * a reader who cannot see the teaching gets nothing and the two arms cannot disagree about scope.
+ * The vector arm then **ranks exactly rather than through the HNSW index**: an approximate index
+ * hands back its `hnsw.ef_search` nearest candidates *before* any filter, and in a library of
+ * thousands of teachings the nearest forty are rarely this one's — the scan would answer few or
+ * no meaning hits (the same limit `cross-references.ts` describes and accepts). A teaching has a
+ * few hundred rows, so the scoped arm reads them through the `recording_id` index into a
+ * materialised set and sorts the distances itself, which no planner can turn back into an index
+ * probe. The word arm needs no such care: its GIN match is exact and the filter only narrows it.
+ *
  * **Kinds.** `SEARCHABLE_KINDS` is the universe and the request names a subset of it; this module
  * applies what it is given. A `recording` or `summary` hit has no moment: `start_ms` is null and
  * the member opens the teaching where they left it.
@@ -76,6 +87,8 @@ export interface SearchQuery {
   readonly offset: number;
   /** Fused rows returned. */
   readonly limit: number;
+  /** Search inside this one recording only, ranked exactly; `null` or absent is the whole library. */
+  readonly recordingId?: string | null;
 }
 
 /** One fused row, with what a result needs read back beside it. */
@@ -125,25 +138,50 @@ export async function searchEmbeddings(
     query.kinds.map((kind) => sql`${kind}`),
     sql`, `,
   );
+  const recordingId = query.recordingId ?? null;
+  const inRecording =
+    recordingId === null
+      ? sql`${embedding.recordingId} is not null`
+      : sql`${embedding.recordingId} = ${recordingId}`;
   const candidates = sql`from ${embedding}
     where ${embeddingVisibleTo(readerId)}
       and ${embedding.sourceKind} in (${kinds})
-      and ${embedding.recordingId} is not null`;
+      and ${inRecording}`;
 
   const tsQuery = sql`websearch_to_tsquery(${TEXT_SEARCH_CONFIG}, ${query.queryText})`;
   const tsVector = sql`to_tsvector(${TEXT_SEARCH_CONFIG}, ${embedding.text})`;
 
   // An arm that does not run is an empty set, spelled as a query so the fusion below is one shape.
   // The distance is computed once and carried out as a similarity beside the rank.
+  //
+  // Scoped to one recording, the arm ranks exactly instead (see the module comment): the distances
+  // are computed over a materialised set — the `scoped` CTE below — and sorted there, because an
+  // `order by distance limit k` straight over the table is the shape the HNSW index answers, and
+  // the index filters after it has picked its candidates.
   const vectorArm =
     query.queryVector === null
       ? sql`select null::uuid as id, null::bigint as rank, null::float8 as similarity where false`
-      : sql`select ${embedding.id} as id,
+      : recordingId !== null
+        ? sql`select s.id,
+              row_number() over (order by s.distance, s.id) as rank,
+              (1 - s.distance)::float8 as similarity
+            from scoped s
+            order by s.distance, s.id
+            limit ${query.perArm}`
+        : sql`select ${embedding.id} as id,
               row_number() over (order by ${embedding.embedding} <=> ${vectorLiteral(query.queryVector)}::vector) as rank,
               (1 - (${embedding.embedding} <=> ${vectorLiteral(query.queryVector)}::vector))::float8 as similarity
             ${candidates}
             order by ${embedding.embedding} <=> ${vectorLiteral(query.queryVector)}::vector
             limit ${query.perArm}`;
+  const scoped =
+    query.queryVector !== null && recordingId !== null
+      ? sql`scoped as materialized (
+          select ${embedding.id} as id,
+            (${embedding.embedding} <=> ${vectorLiteral(query.queryVector)}::vector)::float8 as distance
+          ${candidates}
+        ),`
+      : sql``;
 
   // Normalisation `1` divides the rank by `1 + log(document length)`: a passage that *is* the
   // words outranks a long note that mentions them once, which is the order a member reading for
@@ -180,7 +218,8 @@ export async function searchEmbeddings(
     query.perTeaching === null ? sql`` : sql`where r.per_teaching <= ${query.perTeaching}`;
 
   const rows = await queryable(executor).execute(sql`
-    with by_vector as (${vectorArm}),
+    with ${scoped}
+    by_vector as (${vectorArm}),
     by_words as (${textArm}),
     fused as (
       select

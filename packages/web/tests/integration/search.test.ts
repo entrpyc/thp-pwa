@@ -7,6 +7,7 @@ import {
   SEARCH_MARK_END,
   SEARCH_MARK_START,
   SEARCH_PAGE_SIZE,
+  defaultRecordingSearchRequest,
   meaningLabel,
   searchPath,
   type ApiErrorBody,
@@ -211,6 +212,79 @@ describe('what comes back (3.10.3, 3.10.6, 3.10.7)', () => {
     expect(asMember.body.showScores).toBe(false);
     // The numbers ride on every hit either way; the flag decides whether the page draws them.
     expect(asMember.body.hits[0]?.scores).toBeDefined();
+  });
+});
+
+describe('inside one teaching (3.10.12)', () => {
+  /** A second teaching that says the very same line, so a scope that leaked would show. */
+  async function twin(published: boolean): Promise<string> {
+    const row = await insertRecording(
+      { originalMediaKey: `originals/search-twin-${RUN}-${published}.mp3`, title: `Twin ${RUN}`, recordedAt: '2026-09-10' },
+      handle,
+    );
+    const transcript = await replaceTranscript(
+      { recordingId: row.id, language: 'en', confidence: 0.9, segments: [{ startMs: 0, endMs: 5_000, text: LINE }] },
+      handle,
+    );
+    const [segment] = await listSegments(transcript.id, handle);
+    await upsertEmbeddings(
+      [
+        {
+          sourceKind: 'segment' as const,
+          sourceId: segment?.id ?? '',
+          recordingId: row.id,
+          ownerUserId: null,
+          text: LINE,
+          vector: fakeVector(LINE),
+          model: 'fake-embed-1',
+        },
+      ],
+      handle,
+    );
+    if (published) await setRecordingPublication(row.id, new Date(), handle);
+    return row.id;
+  }
+
+  function scoped(query: string, recording: string, extra: Record<string, unknown> = {}) {
+    return searchPath({ ...defaultRecordingSearchRequest(recording), query, ...extra });
+  }
+
+  it('answers that teaching’s moments only, every one of them, and never the library’s', async () => {
+    const other = await twin(true);
+    // The library sees both teachings say the line; asked first, so a cache keyed without the
+    // teaching would hand this very answer to the scoped search below.
+    const library = await get<SearchPayload>(searchPath({ query: LINE, blend: 0 }), cookie);
+    expect(library.body.hits.map((hit) => hit.recording.id)).toEqual(expect.arrayContaining([recordingId, other]));
+
+    const { status, body } = await get<SearchPayload>(scoped(LINE, recordingId, { blend: 0 }), cookie);
+    expect(status).toBe(200);
+    expect(body.hits.length).toBeGreaterThan(0);
+    expect(body.hits.every((hit) => hit.recording.id === recordingId)).toBe(true);
+    expect(body.hits[0]?.sourceId).toBe(segmentId);
+    expect(body.hits[0]?.startMs).toBe(5_000);
+
+    // By meaning too: the nearest rows of the whole library are not this teaching's to answer.
+    const byMeaning = await get<SearchPayload>(scoped(LINE, recordingId), cookie);
+    expect(byMeaning.body.hits.every((hit) => hit.recording.id === recordingId)).toBe(true);
+    // Every row the teaching has of the default kinds, the note among them, and each with a moment.
+    expect(byMeaning.body.hits.map((hit) => hit.sourceId)).toEqual(expect.arrayContaining([segmentId, myNoteId]));
+    expect(byMeaning.body.hits.every((hit) => ['segment', 'chapter', 'note'].includes(hit.kind))).toBe(true);
+    expect(byMeaning.body.hits.every((hit) => hit.startMs !== null)).toBe(true);
+  });
+
+  it('answers nothing for a teaching the member cannot see', async () => {
+    const draft = await twin(false);
+    const { status, body } = await get<SearchPayload>(scoped(LINE, draft), cookie);
+    expect(status).toBe(200);
+    expect(body.hits).toEqual([]);
+  });
+
+  it('refuses a teaching that is not an id, and a per-teaching cap, before anything is spent', async () => {
+    for (const bad of [`recording=nope`, `recording=${recordingId}&per=1`]) {
+      const refused = await get<ApiErrorBody>(`/search?q=line&${bad}`, cookie);
+      expect(refused.status, bad).toBe(400);
+      expect(refused.body.error.code).toBe('invalid_input');
+    }
   });
 });
 

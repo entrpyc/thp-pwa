@@ -34,6 +34,14 @@ import type { RecordingSeriesRef } from './recordings';
  *   disclosure the payload's `showScores` opens. A words hit has its matched terms marked in the
  *   passage with {@link SEARCH_MARK_START} and {@link SEARCH_MARK_END} — characters, not HTML, so
  *   the page splits and the markup is its own.
+ * - **One teaching, as you type** ([3.10.12](docs/project/prd.md)). The recording page carries a
+ *   search of its own, scoped by {@link SEARCH_PARAMS.recording} to the teaching in front of the
+ *   member. It is the one caller that searches without an Enter: it waits for a pause of
+ *   {@link RECORDING_SEARCH_DEBOUNCE_MS} and at least {@link RECORDING_SEARCH_MIN_LENGTH}
+ *   characters, which spends one call per settled query rather than one per keystroke, under the
+ *   same {@link SEARCH_BUDGET_PER_HOUR} and the same cache. A scoped search keeps every moment
+ *   (the per-teaching cap has nothing to cap) and defaults to {@link RECORDING_SEARCH_KINDS}, the
+ *   kinds with a moment to play from.
  */
 
 /** `GET /api/v1/search?q=…` — the fused query. */
@@ -53,6 +61,8 @@ export const SEARCH_PARAMS = {
   perTeaching: 'per',
   /** How many fused rows to skip — the page asks for the next ten by passing what it already has. */
   offset: 'offset',
+  /** One teaching's id: search inside it alone. Absent is the whole library. */
+  recording: 'recording',
 } as const;
 
 /**
@@ -114,6 +124,24 @@ export const SEARCHABLE_KINDS = [
 ] as const satisfies readonly EmbeddingSourceKind[];
 
 export type SearchableKind = (typeof SEARCHABLE_KINDS)[number];
+
+/**
+ * **What a search inside one teaching ranks unless asked otherwise**: the kinds with a moment —
+ * passage windows, chapters and notes. A `recording` hit is the page the member is already on,
+ * and a `summary` hit has no moment and is the `About` tab's text; both say "this teaching", which
+ * a search scoped to this teaching already knows. A caller may still name them in
+ * {@link SEARCH_PARAMS.kinds}.
+ */
+export const RECORDING_SEARCH_KINDS = ['segment', 'chapter', 'note'] as const satisfies readonly SearchableKind[];
+
+/**
+ * The pause after the last keystroke before the recording page's box searches. Long enough that a
+ * member typing a phrase at an ordinary pace spends one call on it, short enough to feel live.
+ */
+export const RECORDING_SEARCH_DEBOUNCE_MS = 600;
+
+/** The shortest query the recording page's box searches on its own; Enter searches any length. */
+export const RECORDING_SEARCH_MIN_LENGTH = 3;
 
 export function isSearchableKind(value: unknown): value is SearchableKind {
   return typeof value === 'string' && (SEARCHABLE_KINDS as readonly string[]).includes(value);
@@ -255,6 +283,8 @@ export interface SearchControls {
 /** What one search asks for, after the address has been read and refused or accepted whole. */
 export interface SearchRequest extends SearchControls {
   readonly query: string;
+  /** The one teaching searched, or `null` for the whole library. */
+  readonly recordingId: string | null;
 }
 
 export type SearchControlsCheck =
@@ -273,8 +303,18 @@ export const DEFAULT_SEARCH_CONTROLS: SearchControls = {
   offset: 0,
 };
 
-/** The request every address starts from. */
-export const DEFAULT_SEARCH_REQUEST: Omit<SearchRequest, 'query'> = DEFAULT_SEARCH_CONTROLS;
+/** The request every address starts from: the whole library. */
+export const DEFAULT_SEARCH_REQUEST: Omit<SearchRequest, 'query'> = {
+  ...DEFAULT_SEARCH_CONTROLS,
+  recordingId: null,
+};
+
+/** The request a search inside one teaching starts from: the kinds with a moment, every moment. */
+export function defaultRecordingSearchRequest(recordingId: string): Omit<SearchRequest, 'query'> {
+  return { ...DEFAULT_SEARCH_CONTROLS, kinds: RECORDING_SEARCH_KINDS, perTeaching: null, recordingId };
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Read the controls out of an address, **with or without a query**.
@@ -362,7 +402,32 @@ export function readSearchRequest(params: URLSearchParams): SearchRequestCheck {
   }
   const controls = readSearchControls(params);
   if (!controls.ok) return controls;
-  return { ok: true, request: { query, ...controls.controls } };
+
+  const recordingParam = optional(params, SEARCH_PARAMS.recording);
+  if (recordingParam === null) {
+    return { ok: true, request: { query, ...controls.controls, recordingId: null } };
+  }
+  if (!UUID_PATTERN.test(recordingParam)) {
+    return { ok: false, problem: 'The teaching to search in is not one a search knows.' };
+  }
+  const recordingId = recordingParam.toLowerCase();
+
+  // Inside one teaching the cap has nothing to cap: every moment is the only answer, and a cap
+  // asked for is refused rather than ignored, as every other control is.
+  const perParam = optional(params, SEARCH_PARAMS.perTeaching);
+  if (perParam !== null && controls.controls.perTeaching !== null) {
+    return { ok: false, problem: 'A search inside one teaching keeps every moment.' };
+  }
+  // An absent or empty kinds choice is the scoped default — the kinds with a moment — not the
+  // library's every kind. Naming kinds, every one of them included, is still honoured.
+  const kindsNamed = (optional(params, SEARCH_PARAMS.kinds) ?? '')
+    .split(',')
+    .some((one) => one.trim() !== '');
+  const kinds = kindsNamed ? controls.controls.kinds : RECORDING_SEARCH_KINDS;
+  return {
+    ok: true,
+    request: { query, ...controls.controls, kinds, perTeaching: null, recordingId },
+  };
 }
 
 function optional(params: URLSearchParams, name: string): string | null {
@@ -379,18 +444,25 @@ function optional(params: URLSearchParams, name: string): string | null {
 export function searchPagePath(request: Partial<SearchRequest> & { readonly query: string }): string {
   const params = new URLSearchParams();
   if (request.query !== '') params.set(SEARCH_PARAMS.query, request.query);
-  const kinds = request.kinds ?? SEARCHABLE_KINDS;
-  if (kinds.length > 0 && kinds.length < SEARCHABLE_KINDS.length) {
-    params.set(SEARCH_PARAMS.kinds, SEARCHABLE_KINDS.filter((kind) => kinds.includes(kind)).join(','));
+  const recordingId = request.recordingId ?? null;
+  const kinds = request.kinds ?? (recordingId === null ? SEARCHABLE_KINDS : RECORDING_SEARCH_KINDS);
+  const kindsParam = SEARCHABLE_KINDS.filter((kind) => kinds.includes(kind)).join(',');
+  if (recordingId === null) {
+    if (kinds.length > 0 && kinds.length < SEARCHABLE_KINDS.length) params.set(SEARCH_PARAMS.kinds, kindsParam);
+  } else if (kinds.length > 0 && kindsParam !== RECORDING_SEARCH_KINDS.join(',')) {
+    // Scoped, the default is the kinds with a moment, so every kind is a choice to write.
+    params.set(SEARCH_PARAMS.kinds, kindsParam);
   }
   const blend = request.blend ?? SEARCH_DEFAULT_BLEND;
   if (blend !== SEARCH_DEFAULT_BLEND) params.set(SEARCH_PARAMS.blend, String(blend));
-  const perTeaching = request.perTeaching === undefined ? SEARCH_DEFAULT_PER_TEACHING : request.perTeaching;
-  if (perTeaching !== SEARCH_DEFAULT_PER_TEACHING) {
+  const perDefault = recordingId === null ? SEARCH_DEFAULT_PER_TEACHING : null;
+  const perTeaching = request.perTeaching === undefined ? perDefault : request.perTeaching;
+  if (perTeaching !== perDefault) {
     const option = SEARCH_PER_TEACHING_OPTIONS.find((one) => one.value === perTeaching);
     if (option !== undefined) params.set(SEARCH_PARAMS.perTeaching, option.param);
   }
   if ((request.offset ?? 0) > 0) params.set(SEARCH_PARAMS.offset, String(request.offset));
+  if (recordingId !== null) params.set(SEARCH_PARAMS.recording, recordingId);
   const tail = params.toString();
   return tail === '' ? SEARCH_PAGE_PATH : `${SEARCH_PAGE_PATH}?${tail}`;
 }

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, inject } from 'vitest';
+import { sql } from 'drizzle-orm';
 import {
   createDatabase,
   deleteMemberBlock,
@@ -19,6 +20,7 @@ import {
   setRecordingSeries,
   setSummaryPublication,
   upsertEmbeddings,
+  withTransaction,
   type DatabaseHandle,
   type NewEmbedding,
   type SearchHitRow,
@@ -28,6 +30,7 @@ import {
 import { fakeVector } from '@thp/embed';
 import {
   EMBEDDING_DIMENSIONS,
+  RECORDING_SEARCH_KINDS,
   SEARCHABLE_KINDS,
   SEARCH_CANDIDATES_PER_ARM,
   SEARCH_MARK_END,
@@ -642,3 +645,174 @@ function blend(a: readonly number[], b: readonly number[], weight: number): numb
   const norm = Math.sqrt(raw.reduce((sum, value) => sum + value * value, 0));
   return raw.map((value) => value / norm);
 }
+
+describe('inside one teaching (3.10.12)', () => {
+  /** A unit vector: the direction of `base`, nudged towards `noise` by `weight`. */
+  function nudged(base: readonly number[], noise: readonly number[], weight: number): number[] {
+    const raw = base.map((value, index) => value + weight * (noise[index] ?? 0));
+    const norm = Math.sqrt(raw.reduce((sum, value) => sum + value * value, 0));
+    return raw.map((value) => value / norm);
+  }
+
+  function cosine(a: readonly number[], b: readonly number[]): number {
+    return a.reduce((sum, value, index) => sum + value * (b[index] ?? 0), 0);
+  }
+
+  it('answers only that teaching’s rows, from both arms, every moment of it', async () => {
+    const reader = await member('scoped-reader');
+    const here = await recording('Scoped teaching', '2026-02-01');
+    const elsewhere = await recording('Another teaching', '2026-02-02');
+    const lines = [
+      'The mustard seed is the smallest of all seeds.',
+      'Yet the mustard seed grows into the largest of plants.',
+      'Birds rest in the branches of the mustard tree.',
+    ];
+    await transcriptOf(here, lines);
+    await transcriptOf(elsewhere, lines);
+
+    const words = 'mustard seed';
+    const library = await search(reader, words, { perTeaching: 1 });
+    expect(library.map((hit) => hit.recordingId)).toEqual(expect.arrayContaining([here, elsewhere]));
+
+    const scoped = await search(reader, words, { recordingId: here, perTeaching: null, kinds: RECORDING_SEARCH_KINDS });
+    expect(scoped.length).toBeGreaterThan(0);
+    expect(scoped.every((hit) => hit.recordingId === here)).toBe(true);
+    // Every one of its three lines, not one per teaching: the scoped search keeps every moment.
+    expect(scoped.filter((hit) => hit.sourceKind === 'segment')).toHaveLength(3);
+    // Both arms ran, and both kept to the teaching.
+    expect(scoped.some((hit) => hit.textRank !== null)).toBe(true);
+    expect(scoped.some((hit) => hit.vectorRank !== null)).toBe(true);
+    expect(scoped.every((hit) => hit.startMs !== null)).toBe(true);
+  });
+
+  it('answers nothing to a reader who cannot see the teaching, and keeps another member’s private note out', async () => {
+    const reader = await member('scoped-outsider');
+    const other = await member('scoped-other');
+    const draft = await recording('Scoped draft', '2026-02-03', false);
+    const shown = await recording('Scoped shown', '2026-02-04');
+    const line = 'The lamp is set on a stand to give light to the house.';
+    await transcriptOf(draft, [line]);
+    const theirs = await insertNote(
+      { recordingId: shown, authorId: other, visibility: 'private', timestampMs: 0, text: `Private: ${line}` },
+      handle,
+    );
+    await upsertEmbeddings([embeddingOf('note', theirs.id, shown, theirs.text ?? '', { ownerUserId: other })], handle);
+
+    expect(await search(reader, 'lamp stand light', { recordingId: draft })).toEqual([]);
+    expect(await search(reader, 'lamp stand light', { recordingId: shown })).toEqual([]);
+    // The owner still finds their own note there: the scope narrows, it does not decide visibility.
+    const owners = await search(other, 'lamp stand light', { recordingId: shown });
+    expect(owners.map((hit) => hit.sourceId)).toEqual([theirs.id]);
+  });
+
+  it('ranks the teaching’s rows exactly when the library’s nearest rows are all elsewhere', async () => {
+    // The shape that defeats an HNSW scan with a filter: many teachings whose rows sit right next to
+    // the query, and the one searched whose rows are all further away. The index hands back its
+    // `ef_search` nearest candidates before the filter, every one of them from somewhere else.
+    const reader = await member('exact-reader');
+    const query = fakeVector('exact ranking anchor');
+    const decoys = 30;
+    for (let index = 0; index < decoys; index += 1) {
+      const decoy = await recording(`Decoy teaching ${index}`, '2026-03-01');
+      await upsertEmbeddings(
+        [0, 1, 2].map((line) =>
+          embeddingOf('chapter', crypto.randomUUID(), decoy, `Decoy chapter ${index}.${line}`, {
+            vector: nudged(query, fakeVector(`decoy ${index}.${line}`), 0.3),
+          }),
+        ),
+        handle,
+      );
+    }
+    const here = await recording('The teaching searched', '2026-03-02');
+    const segments = await transcriptOf(
+      here,
+      Array.from({ length: 12 }, (_, index) => `Line ${index} of the teaching searched.`),
+    );
+    const own = await listEmbeddingsForRecording(here, handle);
+    expect(own).toHaveLength(segments.length);
+    // Distances computed here from the vectors the rows carry: the order the arm must answer.
+    const expected = [...own]
+      .map((row) => ({ id: row.id, similarity: cosine(query, fakeVector(row.text)) }))
+      .sort((a, b) => b.similarity - a.similarity);
+
+    /**
+     * Run `work` with the HNSW index as the planner's only index on the table, then roll back.
+     *
+     * Every other index is dropped inside the transaction — DDL is transactional, so the rollback
+     * puts them back — because with the `recording_id` btree, or the `(source_kind, source_id)`
+     * one the kinds filter can use, a small table is cheaper to read through them and sort, and the
+     * test would never meet the index it is about. A library of thousands of
+     * teachings is where the planner weighs the other way; this is that, on demand. Sequential
+     * scans are priced out, the candidate list is pgvector's default, and iterative widening is off.
+     */
+    class RolledBack<T> {
+      constructor(readonly value: T) {}
+    }
+    const indexOnly = async <T>(work: (tx: Parameters<Parameters<typeof withTransaction>[0]>[0]) => Promise<T>) => {
+      try {
+        await withTransaction(async (tx) => {
+          // Constraints first (their indexes go with them), then every other index but the HNSW.
+          const constraints = (await tx.execute(sql`
+            select conname from pg_constraint
+            where conrelid = 'embedding'::regclass and contype in ('p', 'u')`)) as unknown as { conname: string }[];
+          for (const { conname } of constraints) {
+            await tx.execute(sql.raw(`alter table embedding drop constraint "${conname}" cascade`));
+          }
+          const indexes = (await tx.execute(sql`
+            select indexname from pg_indexes
+            where tablename = 'embedding' and indexname <> 'embedding_vector_hnsw_idx'`)) as unknown as {
+            indexname: string;
+          }[];
+          for (const { indexname } of indexes) {
+            await tx.execute(sql.raw(`drop index "${indexname}"`));
+          }
+          await tx.execute(sql`set local enable_seqscan = off`);
+          await tx.execute(sql`set local hnsw.ef_search = 40`);
+          await tx.execute(sql`set local hnsw.iterative_scan = off`);
+          throw new RolledBack(await work(tx));
+        }, handle);
+      } catch (caught) {
+        if (caught instanceof RolledBack) return caught.value as T;
+        throw caught;
+      }
+      throw new Error('unreachable: the transaction always rolls back');
+    };
+
+    // The control: the unscoped arm's own shape, filtered to the teaching, under the same settings.
+    // It loses rows — which is what makes the assertion below about the scoped query mean something.
+    const naive = await indexOnly(async (tx) =>
+      tx.execute(sql`
+        select id from embedding
+        where recording_id = ${here}
+        order by embedding <=> ${`[${query.join(',')}]`}::vector
+        limit 100`),
+    );
+    expect((naive as unknown as unknown[]).length).toBeLessThan(own.length);
+    // And the rollback put the indexes back.
+    const indexes = await handle.db.execute(
+      sql`select 1 from pg_indexes where indexname = 'embedding_recording_idx'`,
+    );
+    expect((indexes as unknown as unknown[]).length).toBe(1);
+
+    const hits = await indexOnly((tx) =>
+      searchEmbeddings(
+        {
+          ...DEFAULTS,
+          readerId: reader,
+          queryText: 'exact ranking anchor',
+          queryVector: query,
+          blend: 1,
+          perTeaching: null,
+          recordingId: here,
+          limit: 50,
+        },
+        tx,
+      ),
+    );
+    expect(hits.map((hit) => hit.embeddingId)).toEqual(expected.map((row) => row.id));
+    expect(hits.map((hit) => hit.vectorRank)).toEqual(expected.map((_, index) => index + 1));
+    for (const [index, hit] of hits.entries()) {
+      expect(hit.similarity).toBeCloseTo(expected[index]?.similarity ?? Number.NaN, 5);
+    }
+  });
+});
