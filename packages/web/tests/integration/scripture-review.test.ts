@@ -485,6 +485,91 @@ describe('approving an edited list', () => {
     expect(await references(recordingId)).toHaveLength(0);
     expect((await itemRow(item.id))?.status).toBe('draft');
   });
+
+  // 3.7.11 — a passage is a reference once for each place it is cited, so what is refused is the
+  // same place twice: the same passage at the same moment.
+  it('refuses the same passage twice at the same moment, and says that is what is wrong', async () => {
+    const { recordingId, item } = await draft();
+
+    const refused = await post(reviewPath(item.id), {
+      action: 'approve',
+      fields: {
+        [FIELD]: [
+          { book: 'romans', chapter: 8, verseStart: 1, verseEnd: 4, anchorMs: 4000, from: 0 },
+          { book: 'john', chapter: 3, verseStart: 16, verseEnd: 16, anchorMs: 8000, from: 1 },
+          { book: 'romans', chapter: 8, verseStart: 1, verseEnd: 4, anchorMs: 4000, from: null },
+        ],
+      },
+    });
+
+    expect(refused.status).toBe(400);
+    expect(refused.code).toBe('invalid_input');
+    expect((refused.body as { error?: { message?: string } }).error?.message).toContain(
+      'Romans 8:1–4 is in this list twice at the same moment',
+    );
+    expect(await references(recordingId)).toHaveLength(0);
+    expect((await itemRow(item.id))?.status).toBe('draft');
+  });
+
+  // A reference with no moment belongs to the teaching as a whole (3.7.10) — and the teaching as a
+  // whole already cites a passage the list places somewhere. Whichever of the two comes first.
+  it('refuses an unplaced copy of a passage the list already places', async () => {
+    for (const order of ['placed first', 'unplaced first'] as const) {
+      const { recordingId, item } = await draft();
+      const placed = { book: 'romans', chapter: 8, verseStart: 1, verseEnd: 4, anchorMs: 4000, from: 0 };
+      const unplaced = { book: 'romans', chapter: 8, verseStart: 1, verseEnd: 4, from: null };
+
+      const refused = await post(reviewPath(item.id), {
+        action: 'approve',
+        fields: { [FIELD]: order === 'placed first' ? [placed, unplaced] : [unplaced, placed] },
+      });
+
+      expect(refused.status).toBe(400);
+      expect(refused.code).toBe('invalid_input');
+      expect((refused.body as { error?: { message?: string } }).error?.message).toContain(
+        'Romans 8:1–4 is already in this list',
+      );
+      expect(await references(recordingId)).toHaveLength(0);
+      expect((await itemRow(item.id))?.status).toBe('draft');
+    }
+  });
+
+  /**
+   * **3.7.11 — the same passage at two moments is two references, and both are written.**
+   *
+   * NEEDS THE UNGENERATED MIGRATION. The approve path accepts this list; the references table, as
+   * the generated migrations leave it, still holds a passage once per teaching
+   * (`scripture_reference_passage_unique`) and refuses the second row. `packages/db/src/schema.ts`
+   * replaces that index; until its migration is generated this test fails at the 200.
+   */
+  it('writes a passage cited at two moments as two references [needs migration]', async () => {
+    const { recordingId, item } = await draft();
+
+    const approved = await post<ResolveReviewPayload>(reviewPath(item.id), {
+      action: 'approve',
+      fields: {
+        [FIELD]: [
+          { book: 'romans', chapter: 8, verseStart: 1, verseEnd: 4, anchorMs: 4000, from: 0 },
+          { book: 'john', chapter: 3, verseStart: 16, verseEnd: 16, anchorMs: 8000, from: 1 },
+          { book: 'romans', chapter: 8, verseStart: 1, verseEnd: 4, anchorMs: 600_000, from: null },
+        ],
+      },
+    });
+
+    expect(approved.status).toBe(200);
+    const rows = await sql<{ book: string; anchor_ms: number | null; origin: string }[]>`
+      select book, anchor_ms, origin::text as origin
+      from scripture_reference where recording_id = ${recordingId}
+      order by anchor_ms
+    `;
+    expect(rows.map((one) => [one.book, one.anchor_ms, one.origin])).toEqual([
+      ['romans', 4000, 'machine'],
+      ['john', 8000, 'machine'],
+      // The second citing was added by hand, at the moment the admin gave it.
+      ['romans', 600_000, 'person'],
+    ]);
+    expect((await itemRow(item.id))?.status).toBe('published');
+  });
 });
 
 /**

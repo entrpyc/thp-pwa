@@ -17,8 +17,8 @@ import {
   checkAnchorMs,
   checkCitation,
   checkMindMapTree,
-  citationKey,
   citationsEqual,
+  findRepeatedCitations,
   formatCitation,
   isScriptureCitation,
   mindMapsEqual,
@@ -342,7 +342,10 @@ function asProposed(citations: readonly DraftedCitation[]): ScriptureReferenceVi
  * derived from the proposal the row names rather than from anything the client asserts about
  * itself.
  *
- * **The same passage twice is refused.** The form will not build such a list
+ * **The same reference twice is refused, and the same passage at two moments is not**
+ * ([3.7.11](docs/project/prd.md)). A passage the teaching returns to is a reference each time, so
+ * what is refused is the one {@link findRepeatedCitations} names: the same passage at the same
+ * moment, or a second copy that names no moment. The form will not build such a list
  * (scope prd 3.2.5), and the references table will not hold one — so refusing it
  * here is what turns a unique-violation into a sentence an admin can act on.
  *
@@ -353,9 +356,7 @@ function resolveReferences(
   submitted: readonly unknown[],
   proposed: readonly DraftedCitation[],
 ): ScriptureReferenceView[] {
-  const seen = new Set<string>();
-
-  return submitted.map((entry) => {
+  const resolved = submitted.map((entry) => {
     if (typeof entry !== 'object' || entry === null) {
       throw ApiError.invalidInput('Every reference has to name a book, a chapter and its verses.');
     }
@@ -370,14 +371,6 @@ function resolveReferences(
       verseEnd: verseEnd ?? null,
     });
     if (!checked.ok) throw ApiError.invalidInput(checked.problem.message);
-
-    const key = citationKey(checked.citation);
-    if (seen.has(key)) {
-      throw ApiError.invalidInput(
-        `${formatCitation(checked.citation)} is in this list twice. A teaching cites a passage once.`,
-      );
-    }
-    seen.add(key);
 
     // Which proposal this row replaced, if any. An index naming nothing reads as no proposal at
     // all — the answer that never claims the machine's authorship for a row that cannot show it.
@@ -414,6 +407,26 @@ function resolveReferences(
       anchorMs: anchor,
     };
   });
+
+  // Asked of the anchors as checked rather than as sent, so a moment that read as none is counted
+  // as none here too.
+  const repeated = findRepeatedCitations(resolved).indexOf(true);
+  if (repeated !== -1) {
+    const again = resolved[repeated]!;
+    // Which of the two refusals it is: the same place written twice, or a copy with no place —
+    // this entry or the earlier one — of a passage the list holds.
+    const sameMoment =
+      again.anchorMs !== null &&
+      resolved
+        .slice(0, repeated)
+        .some((one) => citationsEqual(one, again) && one.anchorMs === again.anchorMs);
+    throw ApiError.invalidInput(
+      sameMoment
+        ? `${formatCitation(again)} is in this list twice at the same moment. A passage is listed once for each place it is cited.`
+        : `${formatCitation(again)} is already in this list.`,
+    );
+  }
+  return resolved;
 }
 
 /**

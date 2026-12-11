@@ -59,9 +59,10 @@ export interface GenerationRequest {
   readonly steeringPrompt: string | null;
   /**
    * **When set, `lines` are one chapter of the teaching rather than the whole of it**, and the
-   * model is told so. The mind map is asked for this way — one call per chapter, each reading only
-   * that chapter's stretch of transcript ([3.8.1](docs/project/prd.md)) — so a theme can never be
-   * placed in a chapter it was not spoken in. Absent on every whole-teaching request.
+   * model is told so. The scripture and the mind map are asked for this way — one call per
+   * chapter, each reading only that chapter's stretch of transcript
+   * ([3.7.11](docs/project/prd.md), [3.8.1](docs/project/prd.md)) — so a passage or a theme can
+   * never be placed in a chapter it was not spoken in. Absent on every whole-teaching request.
    */
   readonly chapter?: { readonly title: string; readonly summary: string };
 }

@@ -176,7 +176,10 @@ export async function saveVerseTexts(
  * `BIBLE_BOOKS`, which is a fact about a declaration in `@thp/shared` rather than a fact about a
  * column — expressing it in SQL would mean a second copy of the canon's order in this package, and
  * a second copy is exactly what scope plan 1.1.1 forbids. The
- * caller sorts with `compareCitations`. This order is stable so the rows arrive the same way twice.
+ * caller sorts with `comparePlacedCitations`, into the order the passages are cited in
+ * ([3.7.12](docs/project/prd.md)). This order is stable so the rows arrive the same way twice —
+ * which now takes the anchor as well as the passage, because the same passage cited at two moments
+ * is two rows ([3.7.11](docs/project/prd.md)).
  */
 export async function findScriptureReferences(
   recordingId: string,
@@ -191,6 +194,7 @@ export async function findScriptureReferences(
       asc(scriptureReference.chapter),
       asc(scriptureReference.verseStart),
       asc(scriptureReference.verseEnd),
+      asc(scriptureReference.anchorMs),
     );
 
   return rows as ScriptureReferenceRow[];

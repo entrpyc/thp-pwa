@@ -1,6 +1,7 @@
 import { readGenerateProvider, type EnvSource, type GenerateProviderName } from './env';
 import { fakeGeneratorFromEnv } from './fake';
 import { miniMaxGenerator } from './minimax';
+import { openAiGenerator } from './openai';
 import type { Generator } from './generator';
 
 export {
@@ -68,6 +69,8 @@ export function buildGenerator(env: EnvSource = process.env): Generator {
   switch (provider) {
     case 'minimax':
       return miniMaxGenerator({ env });
+    case 'openai':
+      return openAiGenerator({ env });
     case 'fake':
       return fakeGeneratorFromEnv(env);
   }

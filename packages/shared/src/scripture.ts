@@ -16,6 +16,7 @@
  * print one calls {@link formatCitation}.
  */
 
+import { isInChapter, type ChapterView } from './chapters';
 import { RECORDINGS_PATH } from './recordings';
 
 /** One book of the canon: what it is called, and how long each of its chapters is. */
@@ -305,6 +306,68 @@ export function citationKey(citation: ScriptureCitation): string {
   return `${citation.book}:${citation.chapter}:${citation.verseStart}-${citation.verseEnd}`;
 }
 
+/**
+ * **What makes two references of one teaching the same reference** — the passage *and* where it is
+ * cited ([3.7.11](docs/project/prd.md)).
+ *
+ * A teaching may come back to a passage: read in one chapter, quoted again two chapters later.
+ * Those are two references, each under the chapter it was spoken in, so the passage alone is no
+ * longer an identity within a teaching. The passage at a moment is — and it is what the references
+ * table is unique on, what a member's list keys its rows by, and what the review form means by
+ * "already in the list".
+ */
+export function placedCitationKey(citation: ScriptureCitation, anchorMs: number | null): string {
+  return `${citationKey(citation)}@${anchorMs ?? ''}`;
+}
+
+/**
+ * **Playback order** — the order the passages are cited in, which is the order a member meets them
+ * ([3.7.12](docs/project/prd.md)).
+ *
+ * By anchor, earliest first. References with no anchor belong to no moment and sort after every
+ * one that has one; among themselves, and between two passages cited on the same line, the canon's
+ * order decides, so the result is total and the same twice.
+ */
+export function comparePlacedCitations(a: DraftedCitation, b: DraftedCitation): number {
+  if (a.anchorMs !== b.anchorMs) {
+    if (a.anchorMs === null) return 1;
+    if (b.anchorMs === null) return -1;
+    return a.anchorMs - b.anchorMs;
+  }
+  return compareCitations(a, b);
+}
+
+/**
+ * **Which entries of a list repeat an earlier one** — the one rule the review form and the approve
+ * path share for "this is in the list twice" ([3.7.11](docs/project/prd.md)).
+ *
+ * Two entries naming the same passage are a repeat when they name the same moment, or when either
+ * names no moment at all. The first is the same reference written twice. The second is a reference
+ * an admin added by hand for a passage the list already places: a reference with no anchor belongs
+ * to the teaching as a whole ([3.7.10](docs/project/prd.md)), and the teaching as a whole already
+ * cites it. The same passage at two *different* moments is two references and is not a repeat.
+ *
+ * `null` entries are rows that are not citations yet; they repeat nothing and nothing repeats them.
+ * Answers one flag per entry, in order, true on the later of a repeating pair.
+ */
+export function findRepeatedCitations(entries: readonly (DraftedCitation | null)[]): boolean[] {
+  const seen = new Map<string, { anchors: Set<number>; unplaced: boolean }>();
+  return entries.map((entry) => {
+    if (entry === null) return false;
+    const key = citationKey(entry);
+    const before = seen.get(key) ?? { anchors: new Set<number>(), unplaced: false };
+    seen.set(key, before);
+
+    const first = before.anchors.size === 0 && !before.unplaced;
+    const repeated =
+      !first && (entry.anchorMs === null || before.unplaced || before.anchors.has(entry.anchorMs));
+
+    if (entry.anchorMs === null) before.unplaced = true;
+    else before.anchors.add(entry.anchorMs);
+    return repeated;
+  });
+}
+
 /** Whether these two name the same passage. */
 export function citationsEqual(a: ScriptureCitation, b: ScriptureCitation): boolean {
   return citationKey(a) === citationKey(b);
@@ -458,6 +521,55 @@ export interface ScriptureReadingView extends ScriptureCitation {
    * list was arrived at.
    */
   readonly anchorMs: number | null;
+}
+
+/**
+ * **One heading's worth of a teaching's scripture** ([3.7.12](docs/project/prd.md)): the references
+ * cited in one chapter, or — with `chapter: null` — the ones that belong to no chapter.
+ */
+export interface ScriptureGroup<T> {
+  readonly chapter: ChapterView | null;
+  readonly references: readonly T[];
+}
+
+/**
+ * **A teaching's references, under the chapter each is cited in**
+ * ([3.7.12](docs/project/prd.md)).
+ *
+ * Chapters in the order they play, each holding the references whose moment falls inside it — by
+ * {@link isInChapter}, the same predicate the API scopes a chapter page's tab with, so the two
+ * surfaces cannot place a reference in different chapters. A chapter that cites nothing has no
+ * group: a heading over an empty list would be a statement about the chapter rather than about
+ * its scripture.
+ *
+ * **The references that belong to no chapter come last, in one group** with `chapter: null`. That
+ * is the ones with no moment — those an admin added by hand ([3.7.10](docs/project/prd.md)) — and
+ * any whose moment falls outside every chapter, which a transcript that starts after the first
+ * chapter boundary moved can produce. A teaching with no chapters is that one group and nothing
+ * else, which is how a caller tells it needs no headings.
+ *
+ * The order inside a group is the order given, so a list already in playback order
+ * ({@link comparePlacedCitations}) stays in it. Nothing is dropped and nothing appears twice.
+ */
+export function groupScriptureByChapter<T extends { readonly anchorMs: number | null }>(
+  references: readonly T[],
+  chapters: readonly ChapterView[],
+): ScriptureGroup<T>[] {
+  const ordered = [...chapters].sort((a, b) => a.startMs - b.startMs);
+  const placed = new Set<T>();
+
+  const groups: ScriptureGroup<T>[] = [];
+  for (const chapter of ordered) {
+    const own = references.filter(
+      (one) => !placed.has(one) && one.anchorMs !== null && isInChapter(chapter, one.anchorMs),
+    );
+    for (const one of own) placed.add(one);
+    if (own.length > 0) groups.push({ chapter, references: own });
+  }
+
+  const rest = references.filter((one) => !placed.has(one));
+  if (rest.length > 0) groups.push({ chapter: null, references: rest });
+  return groups;
 }
 
 /** This teaching's published scripture, under the API prefix (scope prd 3.4.2). */

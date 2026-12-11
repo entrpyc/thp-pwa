@@ -24,14 +24,33 @@ describe('one generation module', () => {
     expect(source).toContain('api.minimax.io');
   });
 
+  it('the second adapter is exempt by name too, and names its own provider', () => {
+    // Two generation providers, one file each: which one runs is configuration, and neither file
+    // is a door the other did not have to be listed to open.
+    expect(GENERATE_ADAPTER_FILES).toContain('packages/worker/src/generate/openai.ts');
+    const source = readFileSync(resolve(REPO_ROOT, 'packages/worker/src/generate/openai.ts'), 'utf8');
+    expect(source).toContain('api.openai.com');
+    expect(checkGenerateBoundary(REPO_ROOT, ['packages/worker/src/generate/minimax.ts']).map((one) => one.file)).toContain(
+      'packages/worker/src/generate/openai.ts',
+    );
+  });
+
   it('the port names no provider, which is the whole point of it', () => {
     const port = readFileSync(resolve(REPO_ROOT, GENERATE_PORT_FILE), 'utf8');
     expect(port.toLowerCase()).not.toContain('minimax');
+    expect(port.toLowerCase()).not.toContain('openai');
   });
 
   it('the prompt names no provider either — it is about the artefacts, not about who writes them', () => {
     const prompt = readFileSync(resolve(REPO_ROOT, GENERATE_PROMPT_FILE), 'utf8');
     expect(prompt.toLowerCase()).not.toContain('minimax');
+    expect(prompt.toLowerCase()).not.toContain('openai');
+  });
+
+  it('what reads the answer names no provider either, so two adapters are held to one standard', () => {
+    const answer = readFileSync(resolve(REPO_ROOT, 'packages/worker/src/generate/answer.ts'), 'utf8');
+    expect(answer.toLowerCase()).not.toContain('minimax');
+    expect(answer.toLowerCase()).not.toContain('openai');
   });
 
   it('would report a second door, opened either way', () => {

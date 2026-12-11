@@ -1,18 +1,21 @@
-import { REVIEW_FIELD, type ProposedCitation, type ProposedMindMap, type ReviewKind } from '@thp/shared';
+import type { ReviewKind } from '@thp/shared';
 import { redactProviderText } from '@thp/shared/observability/redact';
+import {
+  parseProviderJson,
+  readChapterArguments,
+  readDraftArguments,
+  readReflectionArguments,
+  requireToolArguments,
+} from './answer';
 import { readGenerateApiKey, type EnvSource } from './env';
 import {
   GenerationError,
   type ChapterRequest,
   type ChapterResult,
-  type GeneratedDraft,
-  type GeneratedDrafts,
   type GenerationRequest,
   type GenerationResult,
   type GenerationSpend,
   type Generator,
-  type ProposedChapter,
-  type ProposedReflection,
   type ReflectionRequest,
   type ReflectionResult,
 } from './generator';
@@ -35,8 +38,9 @@ import {
 } from './prompt';
 
 /**
- * **The one file in the repository permitted to name the generation provider** —
- * tests/guards/generate-boundary.test.ts fails the build if a second one appears, exactly as
+ * **The one file in the repository permitted to name this generation provider** — its sibling
+ * `openai.ts` is the one permitted to name the other, and
+ * tests/guards/generate-boundary.test.ts fails the build if a third door appears, exactly as
  * `asr/deepgram.ts` is the one file permitted to name a transcription provider and
  * `mail/transports.ts` the one permitted to import a mail library.
  *
@@ -226,55 +230,17 @@ export function buildReflectionRequestBody(request: ReflectionRequest): Record<s
  * naming them.
  */
 export function mapReflectionResponse(body: string): ReflectionResult {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(body);
-  } catch (cause) {
-    throw new GenerationError('The generation provider answered with something that is not JSON', {
-      cause,
-    });
-  }
-
-  const response = parsed as MiniMaxResponse;
+  const response = parseProviderJson(body) as MiniMaxResponse;
   const call = (response.content ?? []).find(
     (block) => block.type === 'tool_use' && block.name === REFLECTION_TOOL_NAME,
   );
+  const input = requireToolArguments(call?.input, REFLECTION_TOOL_NAME, 'there are no questions');
 
-  if (!call || typeof call.input !== 'object' || call.input === null) {
-    throw new GenerationError(
-      `The generation provider answered without calling ${REFLECTION_TOOL_NAME}, so there are no ` +
-        'questions to record. Run this step again.',
-    );
-  }
-
-  const proposed = (call.input as Record<string, unknown>)['reflections'];
-  if (!Array.isArray(proposed)) {
-    throw new GenerationError(
-      'The generation provider answered the questions as something other than a list, so there ' +
-        'is nothing structured to record. Run this step again.',
-    );
-  }
-
-  const reflections: ProposedReflection[] = [];
-  for (const entry of proposed) {
-    if (typeof entry !== 'object' || entry === null) {
-      throw new GenerationError(
-        'The generation provider answered with a question that is not an object. Run this step again.',
-      );
-    }
-    const { key, question } = entry as Record<string, unknown>;
-    if (typeof key !== 'string' || typeof question !== 'string') {
-      throw new GenerationError(
-        'The generation provider answered with a question missing its key or its text. Run this ' +
-          'step again.',
-      );
-    }
-    const text = question.trim();
-    if (text === '') continue;
-    reflections.push({ key: key.trim(), question: text });
-  }
-
-  return { reflections, promptVersion: REFLECTION_PROMPT_VERSION, spend: spendOf(response) };
+  return {
+    reflections: readReflectionArguments(input),
+    promptVersion: REFLECTION_PROMPT_VERSION,
+    spend: spendOf(response),
+  };
 }
 
 /**
@@ -324,75 +290,15 @@ export function buildRequestBody(request: GenerationRequest): Record<string, unk
  * back is the part most likely to change under us.
  */
 export function mapResponse(body: string, kinds: readonly ReviewKind[]): GenerationResult {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(body);
-  } catch (cause) {
-    throw new GenerationError('The generation provider answered with something that is not JSON', {
-      cause,
-    });
-  }
-
-  const response = parsed as MiniMaxResponse;
+  const response = parseProviderJson(body) as MiniMaxResponse;
   const call = (response.content ?? []).find(
     (block) => block.type === 'tool_use' && block.name === DRAFT_TOOL_NAME,
   );
+  const input = requireToolArguments(call?.input, DRAFT_TOOL_NAME, 'there is no draft');
 
-  if (!call || typeof call.input !== 'object' || call.input === null) {
-    throw new GenerationError(
-      `The generation provider answered without calling ${DRAFT_TOOL_NAME}, so there is no draft ` +
-        'to record. Run this step again.',
-    );
-  }
-
-  const input = call.input as Record<string, unknown>;
-  const drafts: Record<string, GeneratedDraft> = {};
-  for (const kind of kinds) {
-    const field = REVIEW_FIELD[kind];
-    const value = input[field.name];
-
-    if (field.shape === 'list') {
-      // **A list is required to be a list.** A model that wrote its citations as a sentence — or
-      // as a list of sentences — has not answered in the structure that was required, and the
-      // honest thing is to fail the job rather than store prose as though it were citations
-      // (scope prd 3.1.2). An *empty* list is a real answer and passes.
-      if (!Array.isArray(value) || value.some((entry) => typeof entry !== 'object' || entry === null)) {
-        throw new GenerationError(
-          `The generation provider answered the ${field.name} as something other than a list of ` +
-            'entries, so there is nothing structured to record. Run this step again.',
-        );
-      }
-      drafts[kind] = value as readonly ProposedCitation[];
-      continue;
-    }
-
-    if (field.shape === 'tree') {
-      // **A tree is required to be an object with themes in it.** Prose, a bare list or nothing at
-      // all is the same failure a prose citation list is: no structure to record, run it again.
-      if (
-        typeof value !== 'object' ||
-        value === null ||
-        Array.isArray(value) ||
-        !Array.isArray((value as ProposedMindMap).themes)
-      ) {
-        throw new GenerationError(
-          `The generation provider answered the ${field.name} as something other than a tree of ` +
-            'themes, so there is nothing structured to record. Run this step again.',
-        );
-      }
-      drafts[kind] = value as ProposedMindMap;
-      continue;
-    }
-
-    if (typeof value !== 'string' || value.trim() === '') {
-      throw new GenerationError(
-        `The generation provider called ${DRAFT_TOOL_NAME} without a ${field.name} in it.`,
-      );
-    }
-    drafts[kind] = value.trim();
-  }
-
-  return { drafts: drafts as GeneratedDrafts, promptVersion: PROMPT_VERSION, spend: spendOf(response) };
+  // Whether each field came back in the shape it was asked for is the same question whoever
+  // answered, and it is asked in one place (answer.ts).
+  return { drafts: readDraftArguments(input, kinds), promptVersion: PROMPT_VERSION, spend: spendOf(response) };
 }
 
 /**
@@ -439,55 +345,17 @@ export function buildChapterRequestBody(request: ChapterRequest): Record<string,
  * where a product rule is decided, and the handler is where the repairs are counted.
  */
 export function mapChapterResponse(body: string): ChapterResult {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(body);
-  } catch (cause) {
-    throw new GenerationError('The generation provider answered with something that is not JSON', {
-      cause,
-    });
-  }
-
-  const response = parsed as MiniMaxResponse;
+  const response = parseProviderJson(body) as MiniMaxResponse;
   const call = (response.content ?? []).find(
     (block) => block.type === 'tool_use' && block.name === CHAPTER_TOOL_NAME,
   );
+  const input = requireToolArguments(call?.input, CHAPTER_TOOL_NAME, 'there are no chapters');
 
-  if (!call || typeof call.input !== 'object' || call.input === null) {
-    throw new GenerationError(
-      `The generation provider answered without calling ${CHAPTER_TOOL_NAME}, so there are no ` +
-        'chapters to record. Run this step again.',
-    );
-  }
-
-  const proposed = (call.input as Record<string, unknown>)['chapters'];
-  if (!Array.isArray(proposed)) {
-    throw new GenerationError(
-      'The generation provider answered the chapters as something other than a list, so there is ' +
-        'nothing structured to record. Run this step again.',
-    );
-  }
-
-  const chapters: ProposedChapter[] = [];
-  for (const entry of proposed) {
-    if (typeof entry !== 'object' || entry === null) {
-      throw new GenerationError(
-        'The generation provider answered with a chapter that is not an object. Run this step again.',
-      );
-    }
-    const { startMs, title, summary } = entry as Record<string, unknown>;
-    if (typeof startMs !== 'number' || typeof title !== 'string' || typeof summary !== 'string') {
-      throw new GenerationError(
-        'The generation provider answered with a chapter missing its start, title or summary. ' +
-          'Run this step again.',
-      );
-    }
-    // Trimmed here and refused nowhere: a title with a stray newline on it is the model being
-    // untidy, not the model failing to answer in the structure that was required.
-    chapters.push({ startMs, title: title.trim(), summary: summary.trim() });
-  }
-
-  return { chapters, promptVersion: CHAPTER_PROMPT_VERSION, spend: spendOf(response) };
+  return {
+    chapters: readChapterArguments(input),
+    promptVersion: CHAPTER_PROMPT_VERSION,
+    spend: spendOf(response),
+  };
 }
 
 /**

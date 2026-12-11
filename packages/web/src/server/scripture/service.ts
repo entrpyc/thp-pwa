@@ -2,8 +2,7 @@ import { readBibleTranslation, resolvePassages } from '@thp/bible';
 import { findScriptureReferences, findVisibleRecording } from '@thp/db';
 import {
   checkCitation,
-  citationKey,
-  compareCitations,
+  comparePlacedCitations,
   formatCitation,
   isInChapter,
   type PassagePayload,
@@ -84,8 +83,12 @@ function numberOrNull(value: string | null): number | null {
  * read as no references without this function knowing which happened. That is the point: the only
  * thing that puts a row in front of a member is an approval.
  *
- * **Canon order is applied here rather than in the query**, because the order is the position of a
- * book in the canon table and that table is declared once, in `@thp/shared`.
+ * **Playback order, and it is applied here rather than in the query**
+ * ([3.7.12](docs/project/prd.md)): by the moment each passage is cited, with the references that
+ * have no moment after every one that has. The tie-break is the canon's order, which is the
+ * position of a book in the canon table — declared once, in `@thp/shared`, which is why the whole
+ * comparison lives there. **A passage the teaching cites twice is here twice**, once at each
+ * moment ([3.7.11](docs/project/prd.md)).
  *
  * **A Bible source that is down degrades to citations without text** (§ 6 Operability). The port
  * promises never to throw, so a page load cannot fail over a passage — the reference arrives with
@@ -131,7 +134,7 @@ export async function readScriptureFor(
       verseEnd: row.verseEnd,
       anchorMs: row.anchorMs,
     }))
-    .sort(compareCitations);
+    .sort(comparePlacedCitations);
 
   const resolved = await resolvePassages(citations);
 
@@ -145,19 +148,27 @@ export async function readScriptureFor(
   });
 
   /*
-   * The anchors are re-joined to the resolved passages by citation key rather than by index. The
-   * verse port answers per citation in the order it was given, but "in the order it was given" is a
-   * property of that port rather than of this read, and an off-by-one here would put one passage's
-   * moment on another's row.
+   * **Each reference is joined to its own passage by position**, which is what the verse port
+   * promises: one answer per citation, in the order given. A join by citation key would be wrong
+   * now rather than merely cautious — the same passage cited at two moments is two references
+   * ([3.7.11](docs/project/prd.md)), and a key that names only the passage would give both rows
+   * one moment. A port that answered a different number than it was asked is refused rather than
+   * read, because every row after the gap would carry another passage's words.
    */
-  const anchorOf = new Map(citations.map((one) => [citationKey(one), one.anchorMs]));
+  if (resolved.passages.length !== citations.length) {
+    throw new Error(
+      `The verse port answered ${resolved.passages.length} passages for ${citations.length} citations.`,
+    );
+  }
 
   return {
-    references: resolved.passages.map((one) => ({
-      ...one.citation,
-      passage: one.verses.length === 0 ? null : one.verses.map((verse) => verse.text).join(' '),
-      anchorMs: anchorOf.get(citationKey(one.citation)) ?? null,
-    })),
+    references: citations.map((citation, index) => {
+      const verses = resolved.passages[index]?.verses ?? [];
+      return {
+        ...citation,
+        passage: verses.length === 0 ? null : verses.map((verse) => verse.text).join(' '),
+      };
+    }),
     // Which translation the words are ([3.7.9](docs/project/prd.md#L164)). Read from the same
     // configuration the cache keys itself by, so the name on screen and the rows behind it can
     // never disagree about what was fetched.

@@ -12,6 +12,14 @@
  *    heading rather than a label beside the text: it is what the reference *is*.
  * 3. `.quiet` and `.failure` are the transcript panel's, unchanged. A missing passage and a failed
  *    load read the same way everywhere in the product, by tone and weight rather than by hue.
+ * 4. `.group` is one chapter's references under its heading (project prd 3.7.12). The heading is
+ *    the chapter list's own row head — the outlined position, the title, the dim tabular start —
+ *    so a chapter reads the same on both tabs. Groups sit a section's gap apart (`--space-6`) and
+ *    the cards inside one a card's gap apart, which is the guide's two spacings doing the grouping
+ *    without a rule or a box around it.
+ * 5. `.moment` is where a passage is cited, and the one control on a card. The guide's default
+ *    control — transparent, one thin outline, `--radius-pill`, the accent on the glyph — rather
+ *    than a filled one, because the filled circle is the page's own play and there is one of those.
  */
 
 .panel {
@@ -36,6 +44,59 @@
   color: var(--color-text);
 }
 
+/* One chapter's references: its heading, then its cards. */
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* On top of `.panel`'s own gap, this makes the guide's section gap (`--space-6`) between groups. */
+.group + .group {
+  margin-top: var(--space-2);
+}
+
+/* The chapter the references under it are cited in: its number, its title, when it starts. */
+.groupHead {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--fs-body);
+  font-weight: 500;
+  color: var(--color-text);
+}
+
+/* The chapter list's position badge, unchanged, so the same chapter wears the same number here. */
+.position {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--space-6);
+  height: var(--space-6);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border-strong);
+  color: var(--color-text-muted);
+  font-size: var(--fs-meta);
+  font-weight: 400;
+}
+
+.groupTitle {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* When the chapter starts. Metadata, and tabular so it lines up with the moments under it. */
+.groupStart {
+  flex: none;
+  color: var(--color-text-dim);
+  font-size: var(--fs-meta);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
 .references {
   list-style: none;
   margin: 0;
@@ -55,10 +116,50 @@
   gap: var(--space-3);
 }
 
+/* The citation and the moment it is cited at, on one line; the moment drops under a long citation. */
+.referenceHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+}
+
 .citation {
   margin: 0;
+  min-width: 0;
   font-size: var(--fs-card-title);
   font-weight: 600;
+  color: var(--color-text);
+}
+
+/*
+ * Where the passage is cited, pressable: it plays the teaching from there (project prd 3.7.12).
+ * Tall enough to press on a phone without the card growing a row for it.
+ */
+.moment {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--space-8);
+  padding: 0 var(--space-3);
+  background: transparent;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  color: var(--color-primary-icon);
+  font-family: inherit;
+  font-size: var(--fs-meta);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.moment:hover {
+  border-color: var(--color-primary-strong);
+}
+
+.moment time {
   color: var(--color-text);
 }
 

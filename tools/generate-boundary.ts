@@ -57,9 +57,12 @@ const MODEL_API_HOSTS = [
   'api.together.xyz',
 ];
 
-/** The one file permitted to name the provider, repo-relative and posix. */
+/** The files permitted to name a provider — one per provider — repo-relative and posix. */
 export const GENERATE_ADAPTER_FILES: readonly string[] = [
   'packages/worker/src/generate/minimax.ts',
+  // The second generation adapter, chosen by `GENERATE_PROVIDER=openai`. Still one file per
+  // provider behind the one port: which of the two a deployment runs is configuration.
+  'packages/worker/src/generate/openai.ts',
   // The embedding adapter is the second and only other file allowed to name a model vendor's host:
   // the embedding port (project tdd 5.5) is a sibling of the generation port, behind the same
   // rule — one file per provider, named here, so a third door is an edit to this list.

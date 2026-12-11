@@ -73,6 +73,21 @@ describe('buildGenerator', () => {
     );
   });
 
+  it('builds the other real one when the environment names it, with the same key variable', () => {
+    // Which provider generates is configuration: one variable names it, and the one key variable
+    // is then that provider's key.
+    expect(buildGenerator({ GENERATE_PROVIDER: 'openai', GENERATE_API_KEY: 'a-key' }).name).toBe('openai');
+    expect(() => buildGenerator({ GENERATE_PROVIDER: 'openai' })).toThrowError(
+      /GENERATE_API_KEY is not set, and GENERATE_PROVIDER is "openai"/,
+    );
+  });
+
+  it('builds the fake under the mock switch, whichever real provider is named', () => {
+    expect(
+      buildGenerator({ THP_MOCK_EXTERNAL: 'true', GENERATE_PROVIDER: 'openai', GENERATE_FAKE_SCRIPT: SCRIPT }).name,
+    ).toBe('fake');
+  });
+
   it('refuses the fake without a script, naming the variable', () => {
     expect(() => buildGenerator({ GENERATE_PROVIDER: 'fake' })).toThrowError(
       /GENERATE_FAKE_SCRIPT is not set/,

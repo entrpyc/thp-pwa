@@ -1138,8 +1138,9 @@ export const notePin = pgTable(
  * the machine proposed, what an admin changed, and what they added by hand. Both are written by
  * the approve path; nothing else may set them.
  *
- * **Unique on the passage**, so approving a list holding the same verse twice is impossible at the
- * database rather than only at the validator. Approving a later draft replaces the set
+ * **Unique on the passage at a moment**, so approving a list holding the same reference twice is
+ * impossible at the database rather than only at the validator — while the same passage cited in
+ * two chapters is two rows ([3.7.11](docs/project/prd.md)). Approving a later draft replaces the set
  * (scope prd 3.2.11) rather than appending to it, so there is no version to
  * thread and no `superseded_by`.
  */
@@ -1166,10 +1167,11 @@ export const scriptureReference = pgTable(
      * (3.7.2) was never placed anywhere, and one the transcript gave no position for has none —
      * both belong to the recording rather than to any chapter, and 3.7.10 says so outright.
      *
-     * **Not part of the passage's identity.** The unique index below is over the citation and does
-     * not carry this column, because a teaching cites a passage once
-     * (scope prd 3.2.5) — citing it at two moments is not two references, and
-     * putting the anchor in the key would make it so.
+     * **Part of the reference's identity** ([3.7.11](docs/project/prd.md)). A teaching may come
+     * back to a passage — read in one chapter, quoted again in a later one — and each is a
+     * reference under the chapter it was said in. So what is unique is the passage *at a moment*,
+     * and the two indexes below say that: one over the citation and the anchor for references that
+     * have one, one over the citation alone for those that do not.
      *
      * **No foreign key to `chapter`, deliberately** (project tdd 3.8). Which chapter a citation
      * falls in is computed from this offset, not stored: a pointer would be stale the moment an
@@ -1180,13 +1182,29 @@ export const scriptureReference = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    uniqueIndex('scripture_reference_passage_unique').on(
-      table.recordingId,
-      table.book,
-      table.chapter,
-      table.verseStart,
-      table.verseEnd,
-    ),
+    /**
+     * **One reference per passage per moment.** The same passage may be cited at two places in a
+     * teaching and is then two rows; the same passage at the *same* place is one reference written
+     * twice, and is refused.
+     */
+    uniqueIndex('scripture_reference_placed_unique')
+      .on(
+        table.recordingId,
+        table.book,
+        table.chapter,
+        table.verseStart,
+        table.verseEnd,
+        table.anchorMs,
+      )
+      .where(sql`${table.anchorMs} is not null`),
+    /**
+     * **And one per passage with no moment at all.** Its own partial index rather than a nullable
+     * column in the one above, because a unique index treats two nulls as different values: the
+     * rule a reference added by hand needs — that the teaching holds it once — would not be held.
+     */
+    uniqueIndex('scripture_reference_unplaced_unique')
+      .on(table.recordingId, table.book, table.chapter, table.verseStart, table.verseEnd)
+      .where(sql`${table.anchorMs} is null`),
     /** Every read is "the references on this teaching". */
     index('scripture_reference_recording_idx').on(table.recordingId),
     /** An offset into a recording, or nothing. A negative one names no moment of any teaching. */
