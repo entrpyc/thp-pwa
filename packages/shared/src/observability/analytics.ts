@@ -85,6 +85,8 @@ export const HIGHLIGHT_ACTIONS = ['added', 'removed', 'revisited'] as const;
  */
 export const HIGHLIGHT_TARGETS = ['note', 'moment', 'chapter', 'recording'] as const;
 export const SEARCH_RESULT_ACTIONS = ['link', 'play'] as const;
+/** Where a search ran: the library page, or the box on one teaching's page (prd 3.10.12). */
+export const SEARCH_SCOPES = ['library', 'recording'] as const;
 /** The search's per-teaching cap, as words so the enum rule holds. */
 export const SEARCH_PER_TEACHING_WORDS = ['one', 'three', 'all'] as const;
 /** What a hit can be: the searchable kinds, which `search.ts` owns. */
@@ -230,6 +232,7 @@ export const ANALYTICS_EVENTS = {
    * one boolean each because a set is not an enum.
    */
   search_submitted: {
+    scope: SEARCH_SCOPES,
     /** 0 is words only, 1 is meaning only; the stops between lean one way or the other. */
     blend: 'number',
     per_teaching: SEARCH_PER_TEACHING_WORDS,

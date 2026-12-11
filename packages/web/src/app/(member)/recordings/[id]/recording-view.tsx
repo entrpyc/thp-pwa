@@ -22,6 +22,7 @@ import { ChaptersPanel } from './chapters-panel';
 import { MindMapPanel } from './mind-map-panel';
 import { NotesPanel } from './notes-panel';
 import { RecordingContentProvider, toLoaded, useRecordingContentFor } from './recording-content';
+import { RecordingSearch } from './recording-search';
 import { ReflectionCard, questionsOf } from './reflection';
 import { listOffsetLeftHere, tabFromAddress, writeTabToAddress } from './round-trip';
 import {
@@ -86,6 +87,9 @@ type OpenTab = (typeof TABS)[number] | null;
  *   opened, because the transport names the chapter playing on every screen
  *   ([3.22.16](docs/project/prd.md)) — so, like the notes, the panel draws something the page
  *   already holds.
+ * - **A search box over the strip** ([3.10.12](docs/project/prd.md)) — the library's search,
+ *   scoped to this teaching, as you type; a result plays from its moment and the page stays
+ *   (`recording-search.tsx`).
  * - **No download control.** Deferred; dropped rather than disabled.
  * - **Coming back from a chapter lands where the member left**: the `Chapters` tab open and the
  *   list at the offset it had when the row was pressed. The open tab is in the address and the
@@ -440,6 +444,14 @@ export function RecordingScreen({
             </div>
             <DownloadControl recordingId={recordingId} title={recording.title} />
           </header>
+
+          {/*
+            **Search inside this teaching** ([3.10.12](docs/project/prd.md)), above the strip
+            rather than a tab in it: it searches what the tabs hold, so it sits over all of them,
+            and the two-column grid has no room for a ninth tile that would only open a box.
+            Keyed on the teaching, so moving to another one starts with an empty box.
+          */}
+          <RecordingSearch key={recordingId} recording={recording} />
 
           {/*
             `pages/recording.png`'s strip, same pill shape and same spacing. The order is `Notes`,

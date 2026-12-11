@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_SEARCH_CONTROLS,
   DEFAULT_SEARCH_REQUEST,
+  RECORDING_SEARCH_KINDS,
   MEANING_LABELS,
   SEARCHABLE_KINDS,
   SEARCH_BLEND_STOPS,
@@ -14,6 +16,7 @@ import {
   SIMILARITY_STRONG_MATCH,
   meaningLabel,
   readSearchControls,
+  defaultRecordingSearchRequest,
   readSearchRequest,
   searchPagePath,
   searchPath,
@@ -55,6 +58,7 @@ describe('the query', () => {
       blend: SEARCH_DEFAULT_BLEND,
       perTeaching: SEARCH_DEFAULT_PER_TEACHING,
       offset: 0,
+      recordingId: null,
     });
   });
 });
@@ -84,7 +88,7 @@ describe('the controls without words', () => {
     expect(check).toMatchObject({ ok: true, controls: { kinds: ['note'], blend: 1 } });
     expect(readSearchControls(new URLSearchParams(''))).toMatchObject({
       ok: true,
-      controls: DEFAULT_SEARCH_REQUEST,
+      controls: DEFAULT_SEARCH_CONTROLS,
     });
   });
 
@@ -162,8 +166,79 @@ describe('writing the address', () => {
     });
     expect(address).toBe('/search?q=vine&kinds=chapter%2Cnote&mix=1&per=all&offset=20');
     const back = accepted(address.slice('/search?'.length));
-    expect(back).toEqual({ query: 'vine', kinds: ['chapter', 'note'], blend: 1, perTeaching: null, offset: 20 });
+    expect(back).toEqual({
+      query: 'vine',
+      kinds: ['chapter', 'note'],
+      blend: 1,
+      perTeaching: null,
+      offset: 20,
+      recordingId: null,
+    });
     expect(searchPagePath({ query: 'vine', perTeaching: 1 })).toBe('/search?q=vine&per=1');
+  });
+});
+
+describe('inside one teaching (3.10.12)', () => {
+  const RECORDING = '0b0e9a3c-6a51-4c2e-9d1f-2f7a8c4e1b55';
+
+  it('reads the teaching as a UUID, and lower-cases it so one teaching is one cache key', () => {
+    expect(accepted(`q=vine&recording=${RECORDING}`).recordingId).toBe(RECORDING);
+    expect(accepted(`q=vine&recording=${RECORDING.toUpperCase()}`).recordingId).toBe(RECORDING);
+    expect(accepted('q=vine&recording=').recordingId).toBeNull();
+    expect(accepted('q=vine').recordingId).toBeNull();
+  });
+
+  it('refuses a teaching that is not a UUID rather than searching the library under its name', () => {
+    for (const bad of ['42', 'vine', `${RECORDING}x`, RECORDING.replace(/-/g, ''), "1' or '1'='1"]) {
+      expect(read(`q=vine&recording=${encodeURIComponent(bad)}`)).toMatchObject({
+        ok: false,
+        problem: 'The teaching to search in is not one a search knows.',
+      });
+    }
+  });
+
+  it('defaults to the kinds with a moment and every moment', () => {
+    expect(RECORDING_SEARCH_KINDS).toEqual(['segment', 'chapter', 'note']);
+    expect(accepted(`q=vine&recording=${RECORDING}`)).toEqual({
+      ...defaultRecordingSearchRequest(RECORDING),
+      query: 'vine',
+    });
+    expect(accepted(`q=vine&recording=${RECORDING}`)).toMatchObject({
+      kinds: RECORDING_SEARCH_KINDS,
+      perTeaching: null,
+    });
+    // An empty choice is the scoped default too, as it is the library's default outside.
+    expect(accepted(`q=vine&kinds=&recording=${RECORDING}`).kinds).toEqual(RECORDING_SEARCH_KINDS);
+  });
+
+  it('still honours kinds that are named, every kind included', () => {
+    expect(accepted(`q=vine&kinds=summary&recording=${RECORDING}`).kinds).toEqual(['summary']);
+    expect(accepted(`q=vine&kinds=${SEARCHABLE_KINDS.join(',')}&recording=${RECORDING}`).kinds).toEqual(
+      SEARCHABLE_KINDS,
+    );
+  });
+
+  it('keeps every moment: a cap is refused, "all" is what it already does', () => {
+    expect(read(`q=vine&per=1&recording=${RECORDING}`)).toMatchObject({
+      ok: false,
+      problem: 'A search inside one teaching keeps every moment.',
+    });
+    expect(read(`q=vine&per=3&recording=${RECORDING}`)).toMatchObject({ ok: false });
+    expect(accepted(`q=vine&per=all&recording=${RECORDING}`).perTeaching).toBeNull();
+  });
+
+  it('writes the teaching into the address, so the cache key carries it, and round-trips', () => {
+    const scoped = { ...defaultRecordingSearchRequest(RECORDING), query: 'vine' };
+    expect(searchPath(scoped)).toBe(`/search?q=vine&recording=${RECORDING}`);
+    expect(searchPath(scoped)).not.toBe(searchPath({ query: 'vine' }));
+    expect(accepted(searchPath(scoped).slice('/search?'.length))).toEqual(scoped);
+
+    const wider = { ...scoped, kinds: SEARCHABLE_KINDS, blend: 0 as const, offset: 10 };
+    const address = searchPath(wider);
+    expect(address).toBe(
+      `/search?q=vine&kinds=${encodeURIComponent(SEARCHABLE_KINDS.join(','))}&mix=0&offset=10&recording=${RECORDING}`,
+    );
+    expect(accepted(address.slice('/search?'.length))).toEqual(wider);
   });
 });
 

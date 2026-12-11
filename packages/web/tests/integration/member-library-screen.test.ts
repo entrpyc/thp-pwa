@@ -393,10 +393,15 @@ describe('the top navigation', () => {
       // *All series* left this list in Story 6 and *My notes* with the notes epic — each a live
       // destination now, which is exactly
       // what dropping rather than disabling was for. The rest stay deferred.
-      for (const absent of ['All chapters', 'Search']) {
-        expect(await page.getByText(absent, { exact: false }).count(), absent).toBe(0);
-      }
-      expect(await page.getByRole('searchbox').count()).toBe(0);
+      expect(await page.getByText('All chapters', { exact: false }).count()).toBe(0);
+      // The one search on this page is the teaching's own box (3.10.12), a live destination: no
+      // other control or entry anywhere in the chrome says Search.
+      const ownSearch = page.getByRole('region', { name: 'Search this teaching' });
+      expect(await page.getByText('Search', { exact: false }).count()).toBe(
+        await ownSearch.getByText('Search', { exact: false }).count(),
+      );
+      expect(await page.getByRole('searchbox').count()).toBe(1);
+      expect(await ownSearch.getByRole('searchbox').count()).toBe(1);
       // Nothing in the chrome is disabled, which is the half of the decision a count of absent
       // labels cannot make: the menu carries live destinations only. (The transport's scrubber is
       // disabled until the element reports a duration, and that is a transport state rather than a

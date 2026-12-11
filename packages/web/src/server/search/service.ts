@@ -52,6 +52,11 @@ import { searchCache as sharedSearchCache, searchCacheKey, type SearchCache } fr
  * nothing that says what was asked. The words go to the provider, as every note already does
  * (`.env.example`, `EMBED_PROVIDER`), and nowhere else.
  *
+ * **A search inside one teaching is the same search** ([3.10.12](docs/project/prd.md)): the same
+ * budget, the same one call, and the same cache — the recording id is in the address
+ * `searchPath` writes, so it is in the key, and a scoped answer is never handed to a library
+ * search or to another teaching's. The log's `target` names the teaching rather than the library.
+ *
  * **The scores are an operator's.** Every hit carries its ranks, similarity and fused score, and
  * the payload says whether the actor may see them — `search.tune`, an admin's action — so the
  * thresholds in `@thp/shared` can be judged against the real library from the page itself.
@@ -81,7 +86,7 @@ export async function searchFor(
     logger.info('search.performed', {
       actorId: actor.id,
       action: 'search.query',
-      target: 'library',
+      target: request.recordingId ?? 'library',
       queryLength: request.query.length,
       hits: Math.min(kept.rows.length, SEARCH_PAGE_SIZE),
       offset: request.offset,
@@ -112,6 +117,7 @@ export async function searchFor(
     blend: request.blend,
     perTeaching: request.perTeaching,
     perArm: SEARCH_CANDIDATES_PER_ARM,
+    recordingId: request.recordingId,
     offset: request.offset,
     limit: SEARCH_PAGE_SIZE + 1,
   });
@@ -122,7 +128,7 @@ export async function searchFor(
   logger.info('search.performed', {
     actorId: actor.id,
     action: 'search.query',
-    target: 'library',
+    target: request.recordingId ?? 'library',
     queryLength: request.query.length,
     hits: Math.min(rows.length, SEARCH_PAGE_SIZE),
     hasMore: hasAnotherPage(rows, request.offset),

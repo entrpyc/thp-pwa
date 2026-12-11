@@ -376,3 +376,137 @@ describe('the two empty states (3.10.11)', () => {
     await page.context().close();
   });
 });
+
+describe('searching inside one teaching (3.10.12)', () => {
+  /** The recording page, signed in, with every scoped search request counted. */
+  async function onTheTeaching(): Promise<{ page: Page; asked: () => number }> {
+    const page = await signedInPage();
+    let asked = 0;
+    await page.route(`**${API_PREFIX}${SEARCH_PATH}?*`, (route) => {
+      if (new URL(route.request().url()).searchParams.get('recording') === recordingId) asked += 1;
+      return route.continue();
+    });
+    await page.goto(`${baseUrl}${recordingPagePath(recordingId)}`, { waitUntil: 'domcontentloaded' });
+    await expect
+      .poll(() => page.getByRole('searchbox', { name: 'Search this teaching' }).isVisible(), { timeout: 30_000 })
+      .toBe(true);
+    return { page, asked: () => asked };
+  }
+
+  it('searches as the member types, once per pause, and prints this teaching’s moments with the words marked', async () => {
+    const { page, asked } = await onTheTeaching();
+    const box = page.getByRole('searchbox', { name: 'Search this teaching' });
+    // Typed a key at a time, faster than the pause: one search, not one per keystroke.
+    await box.pressSequentially(LINES[1] ?? '', { delay: 25 });
+    const results = page.getByRole('list', { name: 'Results in this teaching' });
+    await expect.poll(() => results.isVisible(), { timeout: 30_000 }).toBe(true);
+    expect(asked()).toBe(1);
+
+    const first = results.getByRole('listitem').first();
+    expect(await first.textContent()).toContain(LINES[1]);
+    expect(await first.textContent()).toContain('00:10');
+    expect(await first.locator('[class*="hitKind"]').textContent()).toBe('Transcript');
+    const boldWords = (await first.locator('strong').allTextContents()).map((word) => word.toLowerCase());
+    expect(boldWords).toContain('sheep');
+    // Nothing from another teaching: the teaching's own title is not repeated on its own rows.
+    expect(await results.textContent()).not.toContain(TITLE);
+    // The tabs are still there under the results.
+    expect(await page.getByRole('tablist', { name: 'Teaching contents' }).isVisible()).toBe(true);
+    await page.context().close();
+  });
+
+  it('a result plays from its moment and the member stays on the page', async () => {
+    const { page } = await onTheTeaching();
+    const before = page.url();
+    const box = page.getByRole('searchbox', { name: 'Search this teaching' });
+    await box.fill(LINES[1] ?? '');
+    await box.press('Enter');
+    const results = page.getByRole('list', { name: 'Results in this teaching' });
+    await expect.poll(() => results.isVisible(), { timeout: 30_000 }).toBe(true);
+
+    await results.getByRole('button', { name: /^Play from 00:10/ }).first().click();
+    await expect.poll(async () => (await audioState(page)).paused, { timeout: 60_000 }).toBe(false);
+    const state = await audioState(page);
+    expect(state.currentTime).toBeGreaterThanOrEqual(9.5);
+    expect(state.currentTime).toBeLessThan(14);
+    expect(page.url()).toBe(before);
+    expect(await results.isVisible()).toBe(true);
+    await page.context().close();
+  });
+
+  it('the clear control empties the box and puts the results away', async () => {
+    const { page } = await onTheTeaching();
+    const box = page.getByRole('searchbox', { name: 'Search this teaching' });
+    await box.fill(LINES[1] ?? '');
+    await box.press('Enter');
+    const results = page.getByRole('list', { name: 'Results in this teaching' });
+    await expect.poll(() => results.isVisible(), { timeout: 30_000 }).toBe(true);
+    await page.getByRole('button', { name: 'Clear search' }).click();
+    expect(await box.inputValue()).toBe('');
+    await expect.poll(() => results.count()).toBe(0);
+    expect(await page.getByRole('button', { name: 'Clear search' }).count()).toBe(0);
+    await page.context().close();
+  });
+
+  it('says when nothing in the teaching matches, and when search could not run', async () => {
+    const { page } = await onTheTeaching();
+    const box = page.getByRole('searchbox', { name: 'Search this teaching' });
+    // The fake embedder places every row of a small teaching by meaning, so "nothing" is staged.
+    await page.route(`**${API_PREFIX}${SEARCH_PATH}?*`, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          query: 'nothing here',
+          hits: [],
+          offset: 0,
+          hasMore: false,
+          meaningAvailable: true,
+          showScores: false,
+        }),
+      }),
+    );
+    await box.fill('nothing here');
+    await box.press('Enter');
+    const empty = page.locator('[data-state="empty"]');
+    await expect.poll(() => empty.isVisible(), { timeout: 30_000 }).toBe(true);
+    expect(await empty.textContent()).toContain('Nothing in this teaching matches');
+
+    await page.unroute(`**${API_PREFIX}${SEARCH_PATH}?*`);
+    await page.route(`**${API_PREFIX}${SEARCH_PATH}?*`, (route) =>
+      route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: { code: 'internal_error', message: 'down', correlationId: 'x' } }),
+      }),
+    );
+    await box.fill('something else');
+    await box.press('Enter');
+    const down = page.locator('[data-state="unavailable"]');
+    await expect.poll(() => down.isVisible(), { timeout: 30_000 }).toBe(true);
+    expect(await down.textContent()).toContain('Search is unavailable');
+    expect(await empty.count()).toBe(0);
+    await page.context().close();
+  });
+
+  it('offline, says search needs a connection instead of failing, and searches once it is back', async () => {
+    const { page, asked } = await onTheTeaching();
+    await page.context().setOffline(true);
+    const box = page.getByRole('searchbox', { name: 'Search this teaching' });
+    await box.fill(LINES[1] ?? '');
+    const offline = page.locator('[data-state="offline"]');
+    await expect.poll(() => offline.isVisible(), { timeout: 30_000 }).toBe(true);
+    expect(await offline.textContent()).toContain('Search needs a connection');
+    // Past the pause, and still nothing asked of the server and no failure drawn.
+    await page.waitForTimeout(1_500);
+    expect(asked()).toBe(0);
+    expect(await page.locator('[data-state="unavailable"]').count()).toBe(0);
+
+    await page.context().setOffline(false);
+    const results = page.getByRole('list', { name: 'Results in this teaching' });
+    await expect.poll(() => results.isVisible(), { timeout: 30_000 }).toBe(true);
+    expect(await offline.count()).toBe(0);
+    expect(asked()).toBe(1);
+    await page.context().close();
+  });
+});
