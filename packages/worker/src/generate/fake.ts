@@ -191,7 +191,17 @@ export function fakeGenerator(script: FakeDraftScript): FakeGenerator {
           if (value !== undefined && !Array.isArray(value)) {
             throw new GenerationError(`the fake script's ${field.name} is not a list of entries`);
           }
-          drafts[kind] = (value ?? []) as readonly ProposedCitation[];
+          const scripted = (value ?? []) as readonly ProposedCitation[];
+          /*
+           * **Asked about one chapter, it answers with that chapter's entries**
+           * ([3.7.11](docs/project/prd.md)) — the scripted ones whose offset falls in the stretch
+           * of lines it was handed. A real model shown one chapter proposes what is in it; a fake
+           * that recited the whole script at every chapter would have every entry refused by all
+           * the chapters it is not in, and a test could not tell that from a prompt going wrong.
+           * An entry with no offset cannot be placed by a fake and is proposed wherever it is
+           * asked, which is what a model that anchored nothing would do.
+           */
+          drafts[kind] = request.chapter === undefined ? scripted : withinLines(scripted, request);
           continue;
         }
 
@@ -237,7 +247,19 @@ export function fakeGenerator(script: FakeDraftScript): FakeGenerator {
   };
 }
 
-/** Build the fake from the file `GENERATE_FAKE_SCRIPT` names. */
+/** The scripted entries a chapter request can be answered with: those spoken in its lines. */
+function withinLines(
+  scripted: readonly ProposedCitation[],
+  request: GenerationRequest,
+): readonly ProposedCitation[] {
+  const first = request.lines[0]?.startMs;
+  const last = request.lines[request.lines.length - 1]?.startMs;
+  if (first === undefined || last === undefined) return [];
+  return scripted.filter(
+    (one) => typeof one.anchorMs !== 'number' || (one.anchorMs >= first && one.anchorMs <= last),
+  );
+}
+
 /**
  * A small, deterministic map read off the transcript: up to three themes, one per line from the
  * start, middle and end of the teaching, each carrying the line's offset and one point under it.
@@ -259,6 +281,7 @@ function treeFromLines(request: GenerationRequest): ProposedMindMap {
   };
 }
 
+/** Build the fake from the file `GENERATE_FAKE_SCRIPT` names. */
 export function fakeGeneratorFromEnv(env: EnvSource = process.env): FakeGenerator {
   const path = readGenerateFakeScriptPath(env);
   let script: FakeDraftScript;

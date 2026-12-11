@@ -34,7 +34,7 @@ import type {
  * meaning of the instruction changes with the model behind it. The value is meaningless as anything
  * but a label an operator compares two drafts with, and deriving it would make it lie.
  */
-export const PROMPT_VERSION = 'draft-6';
+export const PROMPT_VERSION = 'draft-7';
 
 /** The tool the model is forced to call. The name is arbitrary and is part of the contract. */
 export const DRAFT_TOOL_NAME = 'record_draft';
@@ -85,8 +85,9 @@ export const DRAFT_FIELD_INSTRUCTIONS: Record<ReviewKind, string> = {
 /** The instruction the model is given about who it is writing for and what it is reading. */
 export const SYSTEM_PROMPT =
   'You are drafting notes about a recorded Bible teaching for the ministry that gave it. You are ' +
-  'given the full transcript of one teaching, produced by automatic speech recognition, so it may ' +
-  'contain mis-heard names and terms. Write only from what the transcript says. Do not invent ' +
+  'given the transcript of one teaching, or of one chapter of it where the request says so, ' +
+  'produced by automatic speech recognition, so it may contain mis-heard names and terms. Write ' +
+  'only from what the transcript says. Do not invent ' +
   'scripture references, names, dates or claims that are not in it, and do not add commentary of ' +
   'your own. Plain text with line breaks only — no markdown, no headings, no bullet lists. ' +
   `Answer by calling the ${DRAFT_TOOL_NAME} tool and in no other way.`;
@@ -98,10 +99,11 @@ export const SYSTEM_PROMPT =
  * "here is the standing instruction, and here is what the person reviewing it asked you to change"
  * rather than as two instructions of equal weight that may contradict each other.
  *
- * **A chapter request says so, by name.** The mind map is asked for one chapter at a time
- * ([3.8.1](docs/project/prd.md)): the lines are that chapter's alone, and the model is told which
- * chapter it is reading and what the chapter is about, so the themes it names are the chapter's
- * and not a guess at the teaching around it.
+ * **A chapter request says so, by name.** The scripture and the mind map are asked for one
+ * chapter at a time ([3.7.11](docs/project/prd.md), [3.8.1](docs/project/prd.md)): the lines are
+ * that chapter's alone, and the model is told which chapter it is reading and what the chapter is
+ * about, so the passages and the themes it names are the chapter's and not a guess at the teaching
+ * around it.
  */
 export function buildUserPrompt(request: GenerationRequest): string {
   const wanted = request.kinds

@@ -3,6 +3,7 @@ import { formatCitation } from '@thp/shared';
 import {
   indexTranscript,
   readProposedCitations,
+  resolveChapteredCitations,
   resolveProposedCitations,
 } from '../../src/scripture-draft';
 
@@ -194,8 +195,43 @@ describe('a proposal the transcript does not bear out is dropped, and counted ap
   });
 });
 
-describe('the list an admin opens is in canon order', () => {
-  it('orders the survivors by the canon rather than by what the model proposed', () => {
+// 3.7.12 — the order the passages are cited in, which is the order a member meets them.
+describe('the list an admin opens is in playback order', () => {
+  const transcript = indexTranscript([
+    { startMs: 0, text: 'We begin in Revelation 1:8 this morning.' },
+    { startMs: 5000, text: 'Then back to Genesis 1:1, and to John 1:1 beside it.' },
+    { startMs: 10_000, text: 'And we close in Psalm 23.' },
+  ]);
+
+  it('orders the survivors by where each is cited rather than by what the model proposed', () => {
+    const draft = resolveProposedCitations(
+      [
+        { book: 'Psalm', chapter: 23, anchorMs: 10_000, evidence: 'Psalm 23' },
+        { book: 'Genesis', chapter: 1, verseStart: 1, verseEnd: 1, anchorMs: 5000, evidence: 'Genesis 1:1' },
+        { book: 'Revelation', chapter: 1, verseStart: 8, verseEnd: 8, anchorMs: 0, evidence: 'Revelation 1:8' },
+      ],
+      transcript,
+    );
+
+    expect(draft.citations.map(formatCitation)).toEqual(['Revelation 1:8', 'Genesis 1:1', 'Psalm 23']);
+  });
+
+  it('orders two passages cited on the same line by the canon, so the order is the same twice', () => {
+    const proposed = [
+      { book: 'John', chapter: 1, verseStart: 1, verseEnd: 1, anchorMs: 5000, evidence: 'John 1:1' },
+      { book: 'Genesis', chapter: 1, verseStart: 1, verseEnd: 1, anchorMs: 5000, evidence: 'Genesis 1:1' },
+    ];
+
+    expect(resolveProposedCitations(proposed, transcript).citations.map(formatCitation)).toEqual([
+      'Genesis 1:1',
+      'John 1:1',
+    ]);
+    expect(
+      resolveProposedCitations([...proposed].reverse(), transcript).citations.map(formatCitation),
+    ).toEqual(['Genesis 1:1', 'John 1:1']);
+  });
+
+  it('falls back to the canon when nothing is placed, as when the canon question is asked alone', () => {
     const draft = resolveProposedCitations([
       { book: 'Revelation', chapter: 1, verseStart: 8, verseEnd: 8 },
       { book: 'Genesis', chapter: 1, verseStart: 1, verseEnd: 1 },
@@ -207,6 +243,105 @@ describe('the list an admin opens is in canon order', () => {
       'John 1:1',
       'Revelation 1:8',
     ]);
+  });
+});
+
+/**
+ * **A teaching asked about chapter by chapter** (3.7.11). Each chapter's answer is checked against
+ * the lines that chapter was shown, and "the same passage twice" is a question about one chapter.
+ */
+describe('a teaching resolved chapter by chapter', () => {
+  const first = [
+    { startMs: 0, text: 'Good morning, and welcome.' },
+    { startMs: 4000, text: 'Turn with me to Romans 8:1.' },
+    { startMs: 8000, text: 'There is therefore now no condemnation.' },
+  ];
+  const second = [
+    { startMs: 600_000, text: 'Remember where we started, in Romans 8:1.' },
+    { startMs: 604_000, text: 'And hear John 3:16 beside it.' },
+  ];
+  const romans = { book: 'Romans', chapter: 8, verseStart: 1, verseEnd: 1 };
+
+  it('keeps a passage cited in two chapters in both, each with its own anchor', () => {
+    const draft = resolveChapteredCitations([
+      { lines: first, proposed: [{ ...romans, anchorMs: 4000, evidence: 'Romans 8:1' }] },
+      {
+        lines: second,
+        proposed: [
+          { book: 'John', chapter: 3, verseStart: 16, verseEnd: 16, anchorMs: 604_000, evidence: 'John 3:16' },
+          { ...romans, anchorMs: 600_000, evidence: 'in Romans 8:1' },
+        ],
+      },
+    ]);
+
+    expect(draft.citations).toEqual([
+      { book: 'romans', chapter: 8, verseStart: 1, verseEnd: 1, anchorMs: 4000 },
+      { book: 'romans', chapter: 8, verseStart: 1, verseEnd: 1, anchorMs: 600_000 },
+      { book: 'john', chapter: 3, verseStart: 16, verseEnd: 16, anchorMs: 604_000 },
+    ]);
+    expect(draft.duplicates).toBe(0);
+  });
+
+  it('still collapses the same passage proposed twice inside one chapter', () => {
+    const draft = resolveChapteredCitations([
+      {
+        lines: first,
+        proposed: [
+          { ...romans, anchorMs: 4000, evidence: 'Romans 8:1' },
+          { ...romans, anchorMs: 8000, evidence: 'no condemnation' },
+        ],
+      },
+    ]);
+
+    expect(draft.citations).toEqual([
+      { book: 'romans', chapter: 8, verseStart: 1, verseEnd: 1, anchorMs: 4000 },
+    ]);
+    expect(draft.duplicates).toBe(1);
+  });
+
+  it('refuses an anchor that is a line of another chapter, however true the words', () => {
+    const draft = resolveChapteredCitations([
+      { lines: first, proposed: [] },
+      // The second chapter's call was never shown the first chapter's lines, so an anchor there is
+      // one the model made up — and a passage must be placed in the chapter it was found in.
+      { lines: second, proposed: [{ ...romans, anchorMs: 4000, evidence: 'Romans 8:1' }] },
+    ]);
+
+    expect(draft.citations).toEqual([]);
+    expect(draft.unsupported).toBe(1);
+  });
+
+  it('sums what every chapter dropped, so the run is counted as one', () => {
+    const draft = resolveChapteredCitations([
+      {
+        lines: first,
+        proposed: [
+          { book: 'Hezekiah', chapter: 3, anchorMs: 4000, evidence: 'Romans 8:1' },
+          { ...romans, anchorMs: 4000, evidence: 'Romans 8:1' },
+          { ...romans, anchorMs: 4000, evidence: 'Romans 8:1' },
+        ],
+      },
+      {
+        lines: second,
+        proposed: [
+          { book: 'Romans', chapter: 51, anchorMs: 600_000, evidence: 'Romans 8:1' },
+          { book: 'Psalm', chapter: 23, anchorMs: 604_000, evidence: 'The Lord is my shepherd' },
+          { book: 'John', chapter: 3, verseStart: 16, verseEnd: 16, evidence: 'John 3:16' },
+        ],
+      },
+    ]);
+
+    expect(draft.citations.map(formatCitation)).toEqual(['Romans 8:1']);
+    expect(draft).toMatchObject({ dropped: 2, unsupported: 2, duplicates: 1 });
+  });
+
+  it('answers an empty draft for a teaching with no chapters to ask about', () => {
+    expect(resolveChapteredCitations([])).toEqual({
+      citations: [],
+      dropped: 0,
+      unsupported: 0,
+      duplicates: 0,
+    });
   });
 });
 

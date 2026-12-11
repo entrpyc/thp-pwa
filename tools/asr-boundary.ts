@@ -51,6 +51,9 @@ export const ASR_ADAPTER_FILES: readonly string[] = [
   // vendor sells both. It is exempt here, as it is in generate-boundary.ts, so that one host on
   // the list does not forbid a second product behind its own port. It transcribes nothing.
   'packages/worker/src/embed/openai.ts',
+  // Likewise the generation adapter for that vendor (tools/generate-boundary.ts lists it as one of
+  // its own): it names the host to draft text, behind the generation port, and transcribes nothing.
+  'packages/worker/src/generate/openai.ts',
 ];
 
 /** The port the rest of the application calls instead. */

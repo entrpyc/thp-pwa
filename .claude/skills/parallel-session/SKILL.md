@@ -6,14 +6,14 @@ description: Set up an isolated git worktree for working on a ticket in a parall
 # Parallel session: isolated worktree for one ticket
 
 The argument is the ticket: a short description, a branch name, or an issue title. Everything
-below runs from the main checkout (`C:\Users\conta\Desktop\thp`). Do the steps in order, do not
+below runs from the main checkout (`C:\Users\conta\Desktop\repos\thp`). Do the steps in order, do not
 ask questions mid-way; decide from the rules here and report what you decided at the end.
 
 ## 0. Derive names
 
 - `slug`: kebab-case from the ticket, max ~30 chars, letters/digits/hyphens only
   (e.g. "use parallel session to work on the SOS reply thread" → `sos-reply-thread`).
-- `branch` = `<slug>`, `dir` = `C:\Users\conta\Desktop\thp-<slug>`, `db` = `thp_<slug with _>`.
+- `branch` = `<slug>`, `dir` = `C:\Users\conta\Desktop\repos\thp-<slug>`, `db` = `thp_<slug with _>`.
 - `port`: 3001, or the lowest port ≥ 3001 not used by another worktree. Find used ports with
   `grep -h NEXT_PUBLIC_API_ORIGIN ../thp-*/.env` (ignore the main checkout, which owns 3000).
 - `needs_media`: true only if the ticket mentions uploads, images, media, attachments, audio
@@ -28,7 +28,7 @@ ask questions mid-way; decide from the rules here and report what you decided at
 Before anything else:
 
 ```
-git rev-parse --show-toplevel          # must be C:/Users/conta/Desktop/thp (not a thp-<slug> worktree)
+git rev-parse --show-toplevel          # must be C:/Users/conta/Desktop/repos/thp (not a thp-<slug> worktree)
 git rev-parse --abbrev-ref HEAD        # must print `main`
 ```
 
@@ -38,7 +38,7 @@ switch branches or change directory on their behalf; running from a ticket workt
 the new ticket off that ticket's work, and the compose and `.env` steps assume main's layout.
 
 ```
-git -C C:\Users\conta\Desktop\thp status --porcelain      # must be clean enough: uncommitted changes are fine, but warn
+git -C C:\Users\conta\Desktop\repos\thp status --porcelain      # must be clean enough: uncommitted changes are fine, but warn
 git worktree prune
 git worktree list                                          # refuse if dir or branch already exists
 docker ps --format '{{.Names}}'                            # must list thp-postgres (and thp-minio if needs_media)
@@ -47,10 +47,10 @@ docker ps --format '{{.Names}}'                            # must list thp-postg
 ### If Docker is not running, start it
 
 `docker ps` failing with "failed to connect to the docker API at npipe://..." means Docker
-Desktop is not up. Launch it (per-user install, not Program Files) and wait for the daemon:
+Desktop is not up. Launch it (installed under Program Files) and wait for the daemon:
 
 ```
-Start-Process "C:\Users\conta\AppData\Local\Programs\DockerDesktop\Docker Desktop.exe"
+Start-Process "C:\Program Files\Docker\Docker\Docker Desktop.exe"
 ```
 
 Then poll `docker ps` once every 5 seconds for up to 2 minutes until it succeeds (a short
@@ -63,7 +63,7 @@ seconds. If it never appears, bring the stack up from the **main checkout** (thi
 runs from main, so this is the one place `docker compose` is allowed):
 
 ```
-docker compose -f C:\Users\conta\Desktop\thp\docker-compose.yml up -d
+docker compose -f C:\Users\conta\Desktop\repos\thp\docker-compose.yml up -d
 ```
 
 Finally wait until Postgres accepts connections before any `createdb`:
@@ -77,12 +77,12 @@ Poll that until it reports "accepting connections", up to 60 seconds.
 ## 2. Create the worktree
 
 ```
-git -C C:\Users\conta\Desktop\thp worktree add ..\thp-<slug> -b <slug> main
+git -C C:\Users\conta\Desktop\repos\thp worktree add ..\thp-<slug> -b <slug> main
 ```
 
 ## 3. Copy and adjust `.env`
 
-Copy `C:\Users\conta\Desktop\thp\.env` to `<dir>\.env`. Then change values **with a Node
+Copy `C:\Users\conta\Desktop\repos\thp\.env` to `<dir>\.env`. Then change values **with a Node
 one-liner that preserves the file's line endings** (see the repo memory about CRLF files; never
 sed/perl multi-line edits). Replace whole lines by key:
 
@@ -147,7 +147,7 @@ code <dir>
 Finish with a short summary and a paste-ready opening message for the new session, filled in:
 
 ```
-You are working on <ticket> in the worktree C:\Users\conta\Desktop\thp-<slug>, branch <slug>.
+You are working on <ticket> in the worktree C:\Users\conta\Desktop\repos\thp-<slug>, branch <slug>.
 Rules for this session:
 - Your database is <db> (DATABASE_URL in this worktree's .env). Never point at the `thp` database.
 - Dev server: `npm run dev -- -p <port>`; NEXT_PUBLIC_API_ORIGIN is already http://localhost:<port>.
@@ -170,13 +170,13 @@ Rules for this session:
 Also list the cleanup for later, so it ends up in the user's notes:
 
 ```
-git -C C:\Users\conta\Desktop\thp merge --ff-only <slug>   # after rebase + typecheck + test in the worktree
+git -C C:\Users\conta\Desktop\repos\thp merge --ff-only <slug>   # after rebase + typecheck + test in the worktree
 npm run migrate                                            # on main, if the ticket added migrations
 # Stop the worktree's dev server and worker, and close its VS Code window first: an open file
 # handle makes the removal below fail halfway.
-git -C C:\Users\conta\Desktop\thp worktree remove --force ..\thp-<slug>
-Remove-Item -Recurse -Force C:\Users\conta\Desktop\thp-<slug>   # only if the folder is still there
-git -C C:\Users\conta\Desktop\thp worktree prune
-git -C C:\Users\conta\Desktop\thp branch -d <slug>
+git -C C:\Users\conta\Desktop\repos\thp worktree remove --force ..\thp-<slug>
+Remove-Item -Recurse -Force C:\Users\conta\Desktop\repos\thp-<slug>   # only if the folder is still there
+git -C C:\Users\conta\Desktop\repos\thp worktree prune
+git -C C:\Users\conta\Desktop\repos\thp branch -d <slug>
 docker exec thp-postgres dropdb -U thp <db>
 ```

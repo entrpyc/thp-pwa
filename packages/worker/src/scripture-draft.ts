@@ -2,7 +2,7 @@ import {
   checkAnchorMs,
   checkCitation,
   citationKey,
-  compareCitations,
+  comparePlacedCitations,
   type DraftedCitation,
   type ProposedCitation,
 } from '@thp/shared';
@@ -29,6 +29,12 @@ import type { TranscriptLine } from './generate/generator';
  * that reaches an admin is placed, so the chapter's scripture tab
  * ([3.22.14](docs/project/prd.md)) has something to show.
  *
+ * **A teaching with chapters is resolved one chapter at a time** ([3.7.11](docs/project/prd.md)):
+ * the model is asked chapter by chapter, each answer is checked against that chapter's own lines,
+ * and a repeat is a repeat *within the chapter*. A passage the speaker comes back to two chapters
+ * later is a second reference, anchored where it was said the second time — see
+ * {@link resolveChapteredCitations}.
+ *
  * **Dropping is counted, never silent.** How many went is recorded against the job that produced
  * them, so a prompt that starts hallucinating books or passages is visible on the pipeline panel as
  * a number climbing rather than as drafts quietly getting shorter.
@@ -38,7 +44,11 @@ import type { TranscriptLine } from './generate/generator';
  */
 
 export interface ScriptureDraft {
-  /** What survived, in canon order, with no passage listed twice. */
+  /**
+   * What survived, in playback order ([3.7.12](docs/project/prd.md)), with no passage listed twice
+   * within one call's lines — which is the whole teaching for a teaching with no chapters, and one
+   * chapter for a teaching with them.
+   */
   readonly citations: readonly DraftedCitation[];
   /** How many proposals were not citations of anything, for the job's record. */
   readonly dropped: number;
@@ -60,10 +70,10 @@ export interface ScriptureDraft {
  * Two lines of slack covers that; the whole transcript would not, because then an anchor and its
  * evidence could point at two different places and the anchor would prove nothing.
  */
-const EVIDENCE_WINDOW_LINES = 2;
+export const EVIDENCE_WINDOW_LINES = 2;
 
 /** Evidence shorter than this is a number or a word, not a mention, and proves nothing. */
-const MIN_EVIDENCE_LENGTH = 3;
+export const MIN_EVIDENCE_LENGTH = 3;
 
 /**
  * Text as it is compared: lower-cased, with punctuation gone and whitespace collapsed.
@@ -71,8 +81,11 @@ const MIN_EVIDENCE_LENGTH = 3;
  * The model copies what it was shown, but it tidies as it copies — a comma dropped, a curly quote
  * straightened — and the check is about whether the words were said, not whether the punctuation
  * matched.
+ *
+ * Exported for the measurement script (`cli/measure-scripture.ts`), which has to ask "is this
+ * evidence anywhere in the transcript" in exactly the terms the check below asks it at the anchor.
  */
-function normalise(text: string): string {
+export function normalise(text: string): string {
   return text
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
@@ -117,11 +130,11 @@ function isSupported(one: ProposedCitation, transcript: TranscriptIndex): boolea
 }
 
 /**
- * Resolve a model's proposals into the draft an admin will see.
+ * Resolve one call's proposals into the draft an admin will see.
  *
- * Canon order rather than the order the model happened to propose them
- * (scope prd 3.4.2) — the list is read top to bottom by a person who knows what
- * order the books come in, and the machine's order carries no information.
+ * Playback order rather than the order the model happened to propose them
+ * ([3.7.12](docs/project/prd.md)) — the list is read beside the teaching, chapter by chapter, and
+ * the machine's order carries no information.
  *
  * `transcript` is what the model was shown. The handler always passes it; without one there is
  * nothing to check an anchor against, so the support check is skipped and a proposal stands on the
@@ -151,11 +164,12 @@ export function resolveProposedCitations(
       /*
        * **The first anchor wins, and the repeat is still a repeat.**
        *
-       * A model that proposed the same passage at two moments has proposed one reference
-       * (scope prd 3.2.5 — a teaching cites a passage once), and the honest anchor for it is the
-       * first place it came up rather than the last. Counting it as a duplicate is unchanged: the
-       * number means "how much of the answer was not usable", and a second copy is not usable
-       * however it is anchored.
+       * A model that proposed the same passage at two moments of the lines it was shown has
+       * proposed one reference for them — a chapter cites a passage once
+       * ([3.7.11](docs/project/prd.md)), and so does a teaching that has no chapters — and the
+       * honest anchor for it is the first place it came up rather than the last. Counting it as a
+       * duplicate is unchanged: the number means "how much of the answer was not usable", and a
+       * second copy is not usable however it is anchored.
        */
       duplicates += 1;
       continue;
@@ -164,11 +178,47 @@ export function resolveProposedCitations(
   }
 
   return {
-    citations: [...found.values()].sort(compareCitations),
+    citations: [...found.values()].sort(comparePlacedCitations),
     dropped,
     unsupported,
     duplicates,
   };
+}
+
+/** One chapter's answer, and the lines the model was shown when it gave it. */
+export interface ChapterProposals {
+  readonly proposed: readonly ProposedCitation[];
+  readonly lines: readonly TranscriptLine[];
+}
+
+/**
+ * **Resolve a teaching that was asked about chapter by chapter** ([3.7.11](docs/project/prd.md)).
+ *
+ * Each chapter's answer is resolved on its own, against **its own lines**: an anchor has to be a
+ * line of the chapter the model was reading, so a passage can only be placed in the chapter it was
+ * found in, and "the same passage twice" is decided inside a chapter and never across two. The
+ * same passage kept by two chapters is therefore two entries, each with the anchor its own chapter
+ * gave it — which is the point of asking per chapter at all.
+ *
+ * The counts are summed: they are read as "how much of this run's answer was not usable", and a
+ * run is every chapter's call together. Chapters are given in playback order and tile the
+ * transcript, so the concatenation is already in playback order.
+ */
+export function resolveChapteredCitations(chapters: readonly ChapterProposals[]): ScriptureDraft {
+  const citations: DraftedCitation[] = [];
+  let dropped = 0;
+  let unsupported = 0;
+  let duplicates = 0;
+
+  for (const chapter of chapters) {
+    const resolved = resolveProposedCitations(chapter.proposed, indexTranscript(chapter.lines));
+    citations.push(...resolved.citations);
+    dropped += resolved.dropped;
+    unsupported += resolved.unsupported;
+    duplicates += resolved.duplicates;
+  }
+
+  return { citations, dropped, unsupported, duplicates };
 }
 
 /**

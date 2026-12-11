@@ -707,6 +707,125 @@ describe('correcting a list before approving', () => {
     return row.getByRole('list', { name: 'Citations' }).locator('legend').allTextContents();
   }
 
+  /** An open scripture draft whose citations the machine placed in the transcript (3.7.10). */
+  async function placedDraft(
+    title: string,
+    citations: readonly { book: string; chapter: number; verseStart: number; verseEnd: number; anchorMs: number }[],
+  ): Promise<{ recordingId: string; item: ReviewItemRow }> {
+    const recordingId = await newRecording(title);
+    const [item] = await replaceOpenDrafts(
+      recordingId,
+      [
+        {
+          kind: 'scripture',
+          fields: { [REVIEW_FIELD.scripture.name]: citations },
+          provenance: {
+            model: 'fake',
+            modelVersion: 'fake-1',
+            promptVersion: 'draft-7',
+            steeringPrompt: null,
+            fields: { [REVIEW_FIELD.scripture.name]: { aiSuggested: true, editedByAdmin: false } },
+          },
+        },
+      ],
+      handle,
+    );
+    return { recordingId, item: item as ReviewItemRow };
+  }
+
+  /**
+   * **A corrected list keeps where each passage is cited** (3.7.10, 3.7.12).
+   *
+   * The form has no control for the moment, so it has to carry the machine's through and send it
+   * back. Before it did, approving a list with any edit in it wrote every reference with no
+   * moment, and the whole list fell out of its chapters on the member's tab.
+   */
+  it('names each row by its moment, and keeps the moments when the admin corrects a passage', async () => {
+    const title = unique('Keep the moments');
+    const { recordingId, item } = await placedDraft(title, [
+      { book: 'romans', chapter: 8, verseStart: 1, verseEnd: 4, anchorMs: 8000 },
+      { book: 'john', chapter: 3, verseStart: 16, verseEnd: 16, anchorMs: 75_000 },
+    ]);
+
+    const page = await openPanel();
+    try {
+      const row = await openForm(page, title, 'Scripture');
+      await expect
+        .poll(() => labels(row), { timeout: 30_000 })
+        .toEqual(['Romans 8:1–4, cited at 00:08', 'John 3:16, cited at 01:15']);
+
+      // One correction and one addition: the list the approve request carries is the form's own.
+      await row.getByRole('group').first().getByRole('spinbutton', { name: 'Last verse' }).fill('2');
+      await row.getByRole('button', { name: 'Add a reference' }).click();
+      const added = row.getByRole('group').last();
+      await added.getByRole('combobox', { name: 'Book' }).selectOption('acts');
+      await added.getByRole('spinbutton', { name: 'Chapter' }).fill('2');
+      await added.getByRole('spinbutton', { name: 'First verse' }).fill('1');
+      await added.getByRole('spinbutton', { name: 'Last verse' }).fill('4');
+      await expect
+        .poll(() => labels(row), { timeout: 30_000 })
+        .toEqual(['Romans 8:1–2, cited at 00:08', 'John 3:16, cited at 01:15', 'Acts 2:1–4']);
+
+      await row.getByRole('button', { name: 'Approve' }).click();
+      await expect.poll(() => statusOf(item.id), { timeout: 30_000 }).toBe('published');
+
+      expect(
+        await sql`
+          select book, verse_end, anchor_ms, origin::text as origin, edited_by_admin
+          from scripture_reference where recording_id = ${recordingId}
+          order by anchor_ms nulls last
+        `,
+      ).toEqual([
+        // Corrected, and still where the machine placed it.
+        { book: 'romans', verse_end: 2, anchor_ms: 8000, origin: 'machine', edited_by_admin: true },
+        // Untouched, moment included — so it is not counted as an edit either.
+        { book: 'john', verse_end: 16, anchor_ms: 75_000, origin: 'machine', edited_by_admin: false },
+        // Added by hand: no moment, which is what puts it after the chapters on the member's tab.
+        { book: 'acts', verse_end: 4, anchor_ms: null, origin: 'person', edited_by_admin: false },
+      ]);
+    } finally {
+      await page.context().close();
+    }
+  }, 120_000);
+
+  // 3.7.11 — a passage the teaching returns to is two rows, and the form does not call the second
+  // one a repeat. Each is named by its moment, so "Remove" says which.
+  it('accepts the same passage at two moments, and refuses a hand-added copy of it', async () => {
+    const title = unique('Cited twice');
+    const { item } = await placedDraft(title, [
+      { book: 'romans', chapter: 8, verseStart: 1, verseEnd: 4, anchorMs: 8000 },
+      { book: 'romans', chapter: 8, verseStart: 1, verseEnd: 4, anchorMs: 615_000 },
+    ]);
+
+    const page = await openPanel();
+    try {
+      const row = await openForm(page, title, 'Scripture');
+      await expect
+        .poll(() => labels(row), { timeout: 30_000 })
+        .toEqual(['Romans 8:1–4, cited at 00:08', 'Romans 8:1–4, cited at 10:15']);
+      expect(await row.getByRole('list', { name: 'Citations' }).getByRole('alert').count()).toBe(0);
+      expect(
+        await row.getByRole('button', { name: 'Remove Romans 8:1–4, cited at 10:15' }).count(),
+      ).toBe(1);
+
+      // A third copy with no moment is the teaching citing what it already cites.
+      await row.getByRole('button', { name: 'Add a reference' }).click();
+      const added = row.getByRole('group').last();
+      await added.getByRole('combobox', { name: 'Book' }).selectOption('romans');
+      await added.getByRole('spinbutton', { name: 'Chapter' }).fill('8');
+      await added.getByRole('spinbutton', { name: 'First verse' }).fill('1');
+      await added.getByRole('spinbutton', { name: 'Last verse' }).fill('4');
+      await expect
+        .poll(() => added.getByRole('alert').textContent(), { timeout: 30_000 })
+        .toContain('already in the list');
+      // Against its own row only: the two the machine placed are still not complained about.
+      expect(await row.getByRole('list', { name: 'Citations' }).getByRole('alert').count()).toBe(1);
+      expect(await statusOf(item.id)).toBe('draft');
+    } finally {
+      await page.context().close();
+    }
+  }, 120_000);
+
   // 2.1.1 — separate inputs, never one free-text box.
   it('edits a row as book, chapter and verse in separate inputs, never as one box', async () => {
     const title = unique('Edit a row');

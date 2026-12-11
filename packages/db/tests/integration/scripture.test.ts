@@ -1,6 +1,15 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, inject } from 'vitest';
 import postgres from 'postgres';
-import { createDatabase, findHeldVerses, runMigrations, saveVerseTexts } from '@thp/db';
+import {
+  createDatabase,
+  findHeldVerses,
+  findScriptureReferences,
+  insertRecording,
+  replaceScriptureReferences,
+  runMigrations,
+  saveVerseTexts,
+  type NewScriptureReference,
+} from '@thp/db';
 import type { DatabaseHandle } from '@thp/db';
 import { resolvePassages, type BibleSource, type Passage } from '@thp/bible';
 import { checkCitation, type ScriptureCitation } from '@thp/shared';
@@ -49,6 +58,111 @@ function countingSource(text = 'A verse the source answered with.'): BibleSource
     },
   };
 }
+
+/**
+ * **What the references table holds for one teaching** ([3.7.11](docs/project/prd.md)).
+ *
+ * A passage a teaching returns to is a reference each time it is cited, so the table's uniqueness
+ * is over the passage *and the moment*: the same passage at two moments is two rows, the same
+ * passage at the same moment is one, and a passage with no moment is held once.
+ *
+ * Against a database migrated the way a deployment is — which is the point, and also the catch:
+ * `packages/db/src/schema.ts` declares the two partial indexes, and **the migration that creates
+ * them has not been generated** (it is generated once, right before merge). Until it is, the
+ * migrated table still carries `scripture_reference_passage_unique`, one passage per teaching, and
+ * the tests marked `[needs migration]` fail. The unmarked ones hold under either index.
+ */
+describe('a teaching’s references, held per passage and moment', () => {
+  let target: ThrowawayDatabase;
+  let handle: DatabaseHandle;
+  let seeded = 0;
+
+  const romans = (anchorMs: number | null): NewScriptureReference => ({
+    book: 'romans',
+    chapter: 8,
+    verseStart: 1,
+    verseEnd: 4,
+    origin: 'machine',
+    editedByAdmin: false,
+    anchorMs,
+  });
+
+  async function newRecording(): Promise<string> {
+    seeded += 1;
+    const row = await insertRecording(
+      {
+        originalMediaKey: `originals/references-${seeded}-${Date.now().toString(36)}.mp3`,
+        title: `References ${seeded}`,
+        recordedAt: '2026-08-16',
+      },
+      handle,
+    );
+    return row.id;
+  }
+
+  beforeAll(async () => {
+    target = await createThrowawayDatabase(inject('databaseUrl'), 'scripture_references');
+    await runMigrations({ url: target.url });
+    handle = createDatabase({ url: target.url, max: 2 });
+  }, 120_000);
+
+  afterAll(async () => {
+    await handle?.close();
+    await target?.drop();
+  }, 60_000);
+
+  it('holds the same passage at two moments of one teaching as two references [needs migration]', async () => {
+    const recordingId = await newRecording();
+
+    await replaceScriptureReferences(recordingId, [romans(4000), romans(600_000)], handle);
+
+    const rows = await findScriptureReferences(recordingId, handle);
+    expect(rows.map((row) => [row.book, row.anchorMs]).sort((a, b) => Number(a[1]) - Number(b[1]))).toEqual([
+      ['romans', 4000],
+      ['romans', 600_000],
+    ]);
+  });
+
+  it('holds a placed reference and, on another teaching, the same passage at the same moment', async () => {
+    const first = await newRecording();
+    const second = await newRecording();
+
+    await replaceScriptureReferences(first, [romans(4000)], handle);
+    await replaceScriptureReferences(second, [romans(4000)], handle);
+
+    expect(await findScriptureReferences(first, handle)).toHaveLength(1);
+    expect(await findScriptureReferences(second, handle)).toHaveLength(1);
+  });
+
+  it('refuses the same passage at the same moment twice, and writes neither', async () => {
+    const recordingId = await newRecording();
+
+    await expect(
+      replaceScriptureReferences(recordingId, [romans(4000), romans(4000)], handle),
+    ).rejects.toThrow();
+    // One transaction: the list lands whole or not at all.
+    expect(await findScriptureReferences(recordingId, handle)).toHaveLength(0);
+  });
+
+  it('refuses a second copy of a passage that has no moment', async () => {
+    const recordingId = await newRecording();
+
+    await expect(
+      replaceScriptureReferences(recordingId, [romans(null), romans(null)], handle),
+    ).rejects.toThrow();
+    expect(await findScriptureReferences(recordingId, handle)).toHaveLength(0);
+  });
+
+  it('replaces a twice-cited passage with the next approved list, rather than adding to it [needs migration]', async () => {
+    const recordingId = await newRecording();
+    await replaceScriptureReferences(recordingId, [romans(4000), romans(600_000)], handle);
+
+    await replaceScriptureReferences(recordingId, [romans(8000)], handle);
+
+    const rows = await findScriptureReferences(recordingId, handle);
+    expect(rows.map((row) => row.anchorMs)).toEqual([8000]);
+  });
+});
 
 describe('verse text is fetched once and held', () => {
   let target: ThrowawayDatabase;

@@ -4,6 +4,7 @@ import {
   API_PREFIX,
   DASHBOARD_PAGE_PATH,
   ROLE,
+  chapterPagePath,
   recordingPagePath,
   recordingScripturePath,
 } from '@thp/shared';
@@ -11,6 +12,8 @@ import {
   createDatabase,
   insertNote,
   insertRecording,
+  listChapters,
+  replaceChapters,
   replaceScriptureReferences,
   replaceTranscript,
   setRecordingPublication,
@@ -212,8 +215,9 @@ describe('the Scripture tab on the recording page', () => {
     }
   }, 120_000);
 
-  // 4.2.3 — canon order, citation as heading, passage as body.
-  it('lists the references in canon order, each with its citation and its passage', async () => {
+  // 4.2.3 — citation as heading, passage as body. A teaching with no chapters, and references
+  // nobody placed: one list with nothing heading it, in the tie-break's order, which is the canon's.
+  it('lists the references of a teaching with no chapters as one list, each with its citation and its passage', async () => {
     const { page } = await openTeaching(citingId);
     try {
       await page.getByRole('tab', { name: 'Scripture' }).click();
@@ -391,6 +395,234 @@ describe('the Scripture tab on the recording page', () => {
       await page.context().close();
     }
   }, 120_000);
+});
+
+/**
+ * **Under the chapter each is cited in, with the moment it is cited at**
+ * ([3.7.12](docs/project/prd.md)).
+ *
+ * Two chapters over a two-minute teaching: two passages cited in the first, one in the second, and
+ * one an admin added by hand that belongs to no moment. Stored out of playback order, so the order
+ * on screen is the product's rather than the table's.
+ */
+describe('the Scripture tab on a teaching with chapters', () => {
+  const LINE_MS = 10_000;
+  const CHAPTERS = [
+    { startMs: 0, title: 'The vine', summary: 'What abiding means.' },
+    { startMs: 60_000, title: 'The branches', summary: 'The cost of pruning.' },
+  ];
+  const reference = (
+    book: string,
+    chapter: number,
+    verseStart: number,
+    verseEnd: number,
+    anchorMs: number | null,
+  ) => ({
+    book,
+    chapter,
+    verseStart,
+    verseEnd,
+    origin: anchorMs === null ? ('person' as const) : ('machine' as const),
+    editedByAdmin: false,
+    anchorMs,
+  });
+
+  let chapteredId: string;
+  let secondChapterId: string;
+
+  /** A published two-minute teaching with real audio, a line every ten seconds, and two chapters. */
+  async function chapteredRecording(title: string): Promise<string> {
+    const { key } = await uploadTestAudio(settings, TEACHING_SECONDS);
+    const row = await insertRecording(
+      { originalMediaKey: key, title, recordedAt: '2026-08-16' },
+      handle,
+    );
+    await replaceTranscript(
+      {
+        recordingId: row.id,
+        language: 'en',
+        confidence: 0.94,
+        segments: Array.from({ length: (TEACHING_SECONDS * 1000) / LINE_MS }, (_unused, index) => ({
+          startMs: index * LINE_MS,
+          endMs: (index + 1) * LINE_MS,
+          text: `Line ${index + 1} of ${title}.`,
+        })),
+      },
+      handle,
+    );
+    await replaceChapters(
+      row.id,
+      CHAPTERS,
+      { model: 'fake', modelVersion: 'fake-1', promptVersion: 'chapters-1' },
+      handle,
+    );
+    await setRecordingPublication(row.id, new Date(), handle);
+    return row.id;
+  }
+
+  /** The groups the panel draws, by name and in document order. */
+  const groupNames = (page: Page) =>
+    panelOf(page)
+      .getByRole('region')
+      .evaluateAll((groups) => groups.map((group) => group.getAttribute('aria-label')));
+
+  const audio = (page: Page) =>
+    page.evaluate(() => {
+      const element = document.querySelector('audio');
+      return { currentTime: element?.currentTime ?? -1, paused: element?.paused ?? true };
+    });
+
+  beforeAll(async () => {
+    chapteredId = await chapteredRecording(`Scripture by chapter ${RUN}`);
+    await replaceScriptureReferences(
+      chapteredId,
+      [
+        reference('romans', 8, 1, 4, 70_000),
+        reference('genesis', 1, 1, 2, null),
+        reference('john', 15, 1, 2, 30_000),
+        reference('exodus', 3, 1, 2, 10_000),
+      ],
+      handle,
+    );
+    secondChapterId = (await listChapters(chapteredId, handle))[1]?.id as string;
+  }, 240_000);
+
+  it('groups the references under their chapters in playback order, the unplaced ones last', async () => {
+    const { page } = await openTeaching(chapteredId);
+    try {
+      await page.getByRole('tab', { name: 'Scripture' }).click();
+      const panel = panelOf(page);
+
+      await expect
+        .poll(() => groupNames(page), { timeout: 30_000 })
+        .toEqual(['The vine', 'The branches', 'Across the whole teaching']);
+
+      // Each chapter's heading carries its number and when it starts, as the chapter list does.
+      const groupHeads = await panel.getByRole('heading', { level: 3 }).allTextContents();
+      expect(groupHeads[0]).toContain('The vine');
+      expect(groupHeads[0]).toContain('00:00');
+      expect(groupHeads[1]).toContain('The branches');
+      expect(groupHeads[1]).toContain('01:00');
+
+      // Inside a chapter, the order the passages are cited in — Exodus at 00:10 before John at
+      // 00:30, which is neither the canon's order reversed nor the order they were stored in.
+      const first = panel.getByRole('region', { name: 'The vine' });
+      expect(await first.getByRole('heading', { level: 4 }).allTextContents()).toEqual([
+        'Exodus 3:1–2',
+        'John 15:1–2',
+      ]);
+      expect(await first.getByRole('button').allTextContents()).toEqual(['▶00:10', '▶00:30']);
+      expect(await first.getByRole('listitem').nth(0).textContent()).toContain(
+        'Stand-in verse text for Exodus 3:1.',
+      );
+
+      const second = panel.getByRole('region', { name: 'The branches' });
+      expect(await second.getByRole('heading', { level: 4 }).allTextContents()).toEqual([
+        'Romans 8:1–4',
+      ]);
+      expect(await second.getByRole('button').allTextContents()).toEqual(['▶01:10']);
+
+      // The one nobody placed: its citation and its passage, and no moment to press.
+      const rest = panel.getByRole('region', { name: 'Across the whole teaching' });
+      expect(await rest.getByRole('heading', { level: 4 }).allTextContents()).toEqual([
+        'Genesis 1:1–2',
+      ]);
+      expect(await rest.getByRole('button').count()).toBe(0);
+      expect(await rest.textContent()).toContain('Stand-in verse text for Genesis 1:2.');
+    } finally {
+      await page.context().close();
+    }
+  }, 120_000);
+
+  it('plays the teaching from the moment a passage is cited when its timestamp is pressed', async () => {
+    const { page } = await openTeaching(chapteredId);
+    try {
+      await page.getByRole('tab', { name: 'Scripture' }).click();
+      const moment = panelOf(page).getByRole('button', {
+        name: 'Play from 01:10, where Romans 8:1–4 is cited',
+      });
+      await expect.poll(() => moment.count(), { timeout: 30_000 }).toBe(1);
+      expect((await audio(page)).paused).toBe(true);
+
+      await moment.click();
+
+      // Sound, and from there rather than from the beginning or from the chapter's start at 01:00.
+      await expect.poll(async () => (await audio(page)).paused, { timeout: 30_000 }).toBe(false);
+      await expect
+        .poll(async () => (await audio(page)).currentTime, { timeout: 30_000 })
+        .toBeGreaterThanOrEqual(70);
+      // The panel is still there: the press played, and navigated nowhere.
+      expect(page.url()).toContain(recordingPagePath(chapteredId));
+      expect(await panelOf(page).count()).toBe(1);
+    } finally {
+      await page.context().close();
+    }
+  }, 180_000);
+
+  // 3.22.14 — the chapter's own page: that chapter's passages, each with its moment, and no
+  // chapter heading over a list that is already one chapter's.
+  it('lists only the chapter’s passages on the chapter page, each with its timestamp', async () => {
+    const { page } = await openTeaching(chapteredId);
+    try {
+      await page.goto(`${baseUrl}${chapterPagePath(chapteredId, secondChapterId)}`, {
+        waitUntil: 'domcontentloaded',
+      });
+      const tabs = page.getByRole('tablist', { name: 'Chapter contents' });
+      await expect.poll(() => tabs.count(), { timeout: 30_000 }).toBe(1);
+      await tabs.getByRole('tab', { name: 'Scripture' }).click();
+      const panel = panelOf(page);
+
+      await expect
+        .poll(() => panel.getByRole('heading').allTextContents(), { timeout: 30_000 })
+        .toEqual(['Romans 8:1–4']);
+      expect(await groupNames(page)).toEqual([]);
+      expect(
+        await panel
+          .getByRole('button', { name: 'Play from 01:10, where Romans 8:1–4 is cited' })
+          .count(),
+      ).toBe(1);
+    } finally {
+      await page.context().close();
+    }
+  }, 120_000);
+
+  /**
+   * **3.7.11 — a passage the teaching returns to sits under both chapters**, each with the moment
+   * it is cited at there.
+   *
+   * NEEDS THE UNGENERATED MIGRATION. Seeding the same passage twice on one teaching is refused by
+   * `scripture_reference_passage_unique`, which the generated migrations still carry;
+   * `packages/db/src/schema.ts` replaces it. Seeded inside the test rather than in `beforeAll` so
+   * that, until the migration is generated, this one test fails and the rest of the file runs.
+   */
+  it('shows a passage cited in two chapters under both, each with its own moment [needs migration]', async () => {
+    const twiceId = await chapteredRecording(`Scripture cited twice ${RUN}`);
+    await replaceScriptureReferences(
+      twiceId,
+      [reference('romans', 8, 1, 4, 20_000), reference('romans', 8, 1, 4, 90_000)],
+      handle,
+    );
+
+    const { page } = await openTeaching(twiceId);
+    try {
+      await page.getByRole('tab', { name: 'Scripture' }).click();
+      const panel = panelOf(page);
+      await expect
+        .poll(() => groupNames(page), { timeout: 30_000 })
+        .toEqual(['The vine', 'The branches']);
+
+      for (const [chapter, at] of [['The vine', '00:20'], ['The branches', '01:30']] as const) {
+        const group = panel.getByRole('region', { name: chapter });
+        expect(await group.getByRole('heading', { level: 4 }).allTextContents()).toEqual([
+          'Romans 8:1–4',
+        ]);
+        expect(await group.getByRole('button').allTextContents()).toEqual([`▶${at}`]);
+        expect(await group.textContent()).toContain('Stand-in verse text for Romans 8:1.');
+      }
+    } finally {
+      await page.context().close();
+    }
+  }, 240_000);
 });
 
 /**

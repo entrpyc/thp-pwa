@@ -8,17 +8,21 @@ import {
   REVIEW_FIELD,
   REVIEW_KIND_LABEL,
   REVIEW_RECORDING_PARAM,
+  checkAnchorMs,
   checkCitation,
   citationKey,
   citationsEqual,
   findBook,
+  findRepeatedCitations,
   formatCitation,
+  formatTimecode,
   isMindMapNode,
   mindMapsEqual,
   passagePath,
   reviewPath,
   reviewRegeneratePath,
   type CitationCheck,
+  type DraftedCitation,
   type MindMapNode,
   type PassagePayload,
   type ReviewItemView,
@@ -87,11 +91,19 @@ function labelFor(field: string): string {
  * `from` is **which proposal this row came from** — its index in the machine's list, or `null` for
  * one a person added. It is the only thing the form knows that the server cannot work out for
  * itself, and it is what separates 3.2.9's "edited by an admin" from its "added by one".
+ *
+ * `anchorMs` is **where the machine placed the passage** ([3.7.10](docs/project/prd.md)), carried
+ * through the form untouched and sent back with the row. It has no control of its own: the admin
+ * corrects which passage is cited, and the moment it is cited at stays the transcript's. Without
+ * it on the row, approving a corrected list would write every reference with no moment at all, and
+ * the whole list would fall out of its chapters ([3.7.12](docs/project/prd.md)). A row a person
+ * added has none.
  */
 interface DraftRow {
   /** Stable across edits, so React keeps the input an admin is typing in. */
   readonly key: string;
   readonly from: number | null;
+  readonly anchorMs: number | null;
   readonly book: string;
   readonly chapter: string;
   readonly verseStart: string;
@@ -99,10 +111,13 @@ interface DraftRow {
 }
 
 /** The machine's proposal, as rows an admin can take apart. */
-function rowsFrom(citations: readonly ScriptureCitation[]): DraftRow[] {
+function rowsFrom(citations: readonly DraftedCitation[]): DraftRow[] {
   return citations.map((citation, index) => ({
     key: `proposed-${index}`,
     from: index,
+    // Read through the one check rather than trusted: a draft written before anchors existed has
+    // no such field, and it reads as no moment.
+    anchorMs: checkAnchorMs(citation.anchorMs),
     book: citation.book,
     chapter: String(citation.chapter),
     verseStart: String(citation.verseStart),
@@ -129,28 +144,42 @@ function checkRow(row: DraftRow): CitationCheck {
 /**
  * What is wrong with each row, in the order they are shown (3.2.5).
  *
- * The canon's answer per row, plus the one thing only the list knows — that a passage is already
+ * The canon's answer per row, plus the one thing only the list knows — that a reference is already
  * in it. Computed for the whole list on every keystroke rather than stored, so a row stops
  * complaining the moment the row above it changes.
+ *
+ * **The same passage at two moments is two references and is not a problem**
+ * ([3.7.11](docs/project/prd.md)): a teaching that returns to a passage cites it each time. What
+ * is refused is what the approve path refuses, by the same function — the same passage at the same
+ * moment, or a copy that names no moment when the list already holds the passage.
  */
 function problemsIn(rows: readonly DraftRow[]): (string | null)[] {
-  const seen = new Set<string>();
-  return rows.map((row) => {
-    const checked = checkRow(row);
+  const checks = rows.map(checkRow);
+  const repeated = findRepeatedCitations(
+    checks.map((checked, index) =>
+      checked.ok ? { ...checked.citation, anchorMs: rows[index]?.anchorMs ?? null } : null,
+    ),
+  );
+  return checks.map((checked, index) => {
     if (!checked.ok) return checked.problem.message;
-
-    const key = citationKey(checked.citation);
-    if (seen.has(key)) return 'That passage is already in the list.';
-    seen.add(key);
-    return null;
+    return repeated[index] === true ? 'That passage is already in the list.' : null;
   });
 }
 
-/** How a row reads — the citation once it is one, and a best effort while it is being typed. */
+/**
+ * How a row reads — the citation once it is one, and a best effort while it is being typed — with
+ * the moment it is cited at, when it has one.
+ *
+ * The moment is part of the name rather than decoration: a passage cited in two chapters is two
+ * rows ([3.7.11](docs/project/prd.md)), and without it both would be captioned alike and "Remove
+ * Romans 8:1" would not say which.
+ */
 function labelOf(row: DraftRow): string {
   const checked = checkRow(row);
-  if (checked.ok) return formatCitation(checked.citation);
-  return `${findBook(row.book)?.name ?? row.book} ${row.chapter}`.trim();
+  const passage = checked.ok
+    ? formatCitation(checked.citation)
+    : `${findBook(row.book)?.name ?? row.book} ${row.chapter}`.trim();
+  return row.anchorMs === null ? passage : `${passage}, cited at ${formatTimecode(row.anchorMs)}`;
 }
 
 /** Whether the admin has changed the list they were given (4.17.5). */
@@ -171,6 +200,7 @@ function toSubmitted(row: DraftRow): SubmittedReference {
     chapter: Number(row.chapter),
     verseStart: row.verseStart === '' ? null : Number(row.verseStart),
     verseEnd: row.verseEnd === '' ? null : Number(row.verseEnd),
+    anchorMs: row.anchorMs,
     from: row.from,
   };
 }
@@ -300,7 +330,7 @@ function ReviewRow({
   const spec = REVIEW_FIELD[item.kind];
   const field = spec.name;
   const proposed = Array.isArray(item.fields[field])
-    ? (item.fields[field] as readonly ScriptureCitation[])
+    ? (item.fields[field] as readonly DraftedCitation[])
     : [];
   const [values, setValues] = useState<Record<string, string>>(() => ({
     [field]: typeof item.fields[field] === 'string' ? (item.fields[field] as string) : '',
@@ -476,6 +506,9 @@ function ReviewRow({
                       key: `added-${addedCount}`,
                       // Nothing the machine proposed, which is what makes it a person's (3.2.9).
                       from: null,
+                      // Placed nowhere: a reference a person adds belongs to the teaching as a
+                      // whole, and is listed after the chapters' own (3.7.10, 3.7.12).
+                      anchorMs: null,
                       // The first book of the canon and its first chapter: a real citation the
                       // admin corrects, rather than a blank the form has to have an opinion about.
                       book: BIBLE_BOOKS[0]?.id ?? '',

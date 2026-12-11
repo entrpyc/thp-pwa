@@ -32,7 +32,12 @@ import {
   type TranscriptLine,
 } from './generate';
 import { resolveChapteredMindMap, resolveProposedMindMap } from './mind-map-draft';
-import { indexTranscript, readProposedCitations, resolveProposedCitations } from './scripture-draft';
+import {
+  indexTranscript,
+  readProposedCitations,
+  resolveChapteredCitations,
+  resolveProposedCitations,
+} from './scripture-draft';
 import type { JobHandler } from './handlers';
 import { withSpend } from './paid-failure';
 
@@ -41,8 +46,10 @@ import { withSpend } from './paid-failure';
  * this epic.
  *
  * Transcription completing chains into this step (the chain rule is untouched; what changed is the
- * handler behind it), and one provider call produces both artefacts
- * ([3.6.1](docs/project/prd.md), [4.17.1](docs/project/prd.md)). Four properties are worth naming
+ * handler behind it), and one provider call produces the summary and the description
+ * ([3.6.1](docs/project/prd.md), [4.17.1](docs/project/prd.md)); the scripture and the mind map
+ * are asked for chapter by chapter where the teaching has chapters
+ * ([3.7.11](docs/project/prd.md), [3.8.1](docs/project/prd.md)). Four properties are worth naming
  * before the code:
  *
  * 1. **Nothing it writes is member-visible.** Two `review_item` rows, and that is all: no `summary`
@@ -78,6 +85,17 @@ export interface GenerateDraftDependencies {
   /** Where the drafts are written. Defaults to the process's pool. */
   readonly executor?: Executor;
 }
+
+/**
+ * **The artefacts that are read chapter by chapter** when a teaching has chapters: the scripture
+ * ([3.7.11](docs/project/prd.md)) and the mind map ([3.8.1](docs/project/prd.md)).
+ *
+ * Both for the same reason — each is a list of things *said at a place*, and a model handed one
+ * chapter can neither place a passage or a theme in the wrong chapter nor lose the quiet ones in
+ * the middle of ninety minutes. The summary and the description are about the teaching as a whole
+ * and stay in the one call over all of it.
+ */
+export const CHAPTERED_KINDS: readonly ReviewKind[] = ['scripture', 'mind_map'];
 
 /**
  * Read a job's payload without trusting it.
@@ -141,27 +159,38 @@ export function createGenerateDraftHandler(deps: GenerateDraftDependencies = {})
     const lines: TranscriptLine[] = segments.map((one) => ({ startMs: one.startMs, text: one.text }));
 
     /*
-     * **The chapters, which the map is built on** ([3.8.1](docs/project/prd.md)). The chain cuts
-     * them before this step runs, so on a chained run the list is in hand; on a steered
-     * regeneration it is whatever list the teaching has, edited or not. A teaching with none —
-     * too short to divide ([3.22.4](docs/project/prd.md)) — is mapped in one piece.
+     * **The chapters, which the scripture and the map are read by** ([3.7.11](docs/project/prd.md),
+     * [3.8.1](docs/project/prd.md)). The chain cuts them before this step runs, so on a chained
+     * run the list is in hand; on a steered regeneration it is whatever list the teaching has,
+     * edited or not. A teaching with none — too short to divide ([3.22.4](docs/project/prd.md)) —
+     * is read in one piece, citations and map included.
      */
     const chapters = await listChapters(job.recordingId, deps.executor);
-    const mapByChapter = kinds.includes('mind_map') && chapters.length > 0;
+    const chapterKinds =
+      chapters.length > 0 ? kinds.filter((kind) => CHAPTERED_KINDS.includes(kind)) : [];
+    const mapByChapter = chapterKinds.includes('mind_map');
 
     /*
-     * **One call for everything but the map, and one call per chapter for the map.**
+     * **One call over the whole transcript for what is about the whole teaching, and one call per
+     * chapter for what is said at a place in it.**
      *
-     * The summary, the description and the citations are still one call over the whole transcript
-     * — the one-call decision the architecture took, for cost and for two answers that agree. The
-     * map is the exception, and deliberately: its first level is the chapter list, and each
-     * chapter's themes have to come from that chapter's own lines, so the model is handed one
-     * chapter at a time and can neither place a theme in the wrong chapter nor spend the whole
-     * transcript on each. Across the chapter calls the transcript is sent once in total.
+     * The summary and the description are one call over everything — the one-call decision the
+     * architecture took, for cost and for two answers that agree. The citations and the map are
+     * asked for chapter by chapter, and in the *same* call per chapter: each chapter's lines are
+     * sent once and both answers are read off them, so across the chapter calls the transcript is
+     * sent once in total, whichever of the two were asked for.
+     *
+     * So a chained run on a teaching of seven chapters is eight calls, and the input it pays for
+     * is the transcript twice plus the instructions once per call. A scripture-only regeneration
+     * is the seven chapter calls and no whole one.
      */
-    const wholeKinds = mapByChapter ? kinds.filter((kind) => kind !== 'mind_map') : kinds;
+    const wholeKinds = kinds.filter((kind) => !chapterKinds.includes(kind));
     let whole: GenerationResult | null = null;
-    const perChapter: { chapter: ChapterRow; result: GenerationResult }[] = [];
+    const perChapter: {
+      chapter: ChapterRow;
+      lines: readonly TranscriptLine[];
+      result: GenerationResult;
+    }[] = [];
     try {
       if (wholeKinds.length > 0) {
         whole = await model.generate({
@@ -171,16 +200,17 @@ export function createGenerateDraftHandler(deps: GenerateDraftDependencies = {})
           steeringPrompt: prompt,
         });
       }
-      if (mapByChapter) {
+      if (chapterKinds.length > 0) {
         for (const [index, chapter] of chapters.entries()) {
+          const own = chapterLines(lines, chapter, chapters[index + 1] ?? null);
           const result = await model.generate({
             title: recording.title,
-            lines: chapterLines(lines, chapter, chapters[index + 1] ?? null),
-            kinds: ['mind_map'],
+            lines: own,
+            kinds: chapterKinds,
             steeringPrompt: prompt,
             chapter: { title: chapter.title, summary: chapter.summary },
           });
-          perChapter.push({ chapter, result });
+          perChapter.push({ chapter, lines: own, result });
         }
       }
     } catch (cause) {
@@ -234,8 +264,9 @@ export function createGenerateDraftHandler(deps: GenerateDraftDependencies = {})
     // evidence the speaker never said there. The number that says the model is proposing passages
     // it associates with the topic rather than ones it heard.
     let unsupported = 0;
-    // What the model was shown, indexed so every proposal's anchor and evidence are checked against
-    // the same lines the offsets came from.
+    // What the model was shown on the whole-transcript call, indexed so every proposal's anchor
+    // and evidence are checked against the same lines the offsets came from. A chapter call's
+    // proposals are checked against that chapter's lines instead (resolveChapteredCitations).
     const transcriptIndex = indexTranscript(lines);
     // The same count for the tree: themes past the eighth, concepts past the sixth, anything under
     // a concept, and nodes with no words on them ([3.8.1](docs/project/prd.md)).
@@ -277,14 +308,30 @@ export function createGenerateDraftHandler(deps: GenerateDraftDependencies = {})
       // Thrown before anything is written, so a run that answered in the wrong shape leaves no
       // partial draft behind it. The adapter refuses this too; this is the handler refusing to
       // trust that it did.
-      if (!Array.isArray(value)) {
-        throw fail(
-          fields,
-          `the ${field.name} came back as ${typeof value} rather than as a list of citations`,
-        );
-      }
+      const listOf = (answer: unknown): readonly unknown[] => {
+        if (!Array.isArray(answer)) {
+          throw fail(
+            fields,
+            `the ${field.name} came back as ${typeof answer} rather than as a list of citations`,
+          );
+        }
+        return answer;
+      };
 
-      const resolved = resolveProposedCitations(readProposedCitations(value), transcriptIndex);
+      /*
+       * **Chapter by chapter, where the teaching was asked about that way**
+       * ([3.7.11](docs/project/prd.md)): each chapter's proposals are checked against that
+       * chapter's lines and de-duplicated within it, so a passage the speaker returns to in a
+       * later chapter is kept there too, with its own anchor.
+       */
+      const resolved = chapterKinds.includes(kind)
+        ? resolveChapteredCitations(
+            perChapter.map(({ lines: own, result }) => ({
+              proposed: readProposedCitations(listOf(result.drafts[kind])),
+              lines: own,
+            })),
+          )
+        : resolveProposedCitations(readProposedCitations(listOf(value)), transcriptIndex);
       dropped += resolved.dropped;
       unsupported += resolved.unsupported;
       duplicates += resolved.duplicates;
@@ -319,7 +366,8 @@ export function createGenerateDraftHandler(deps: GenerateDraftDependencies = {})
       outputTokens: spend.outputTokens,
       costUsd: spend.costUsd,
       requestId: spend.requestId,
-      // How many calls the run took: one, plus one per chapter when a map was asked for.
+      // How many calls the run took: one over the whole transcript when the summary or the
+      // description was asked for, plus one per chapter when the scripture or the map was.
       generationCalls: calls.length,
       // scope prd 3.1.3: what the machine proposed and could not be stored is a
       // number on the run that proposed it, so a prompt going wrong is visible rather than quiet.

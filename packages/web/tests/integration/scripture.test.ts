@@ -8,6 +8,7 @@ import {
   recordingScripturePath,
   reviewPath,
   type RecordingPayload,
+  type DraftedCitation,
   type RecordingScripturePayload,
   type ScriptureCitation,
 } from '@thp/shared';
@@ -155,8 +156,9 @@ afterAll(async () => {
 // =================================================================================================
 
 describe('a member reads a published teaching’s scripture', () => {
-  // 4.1.1 — the approved references, in canon order, each with its passage.
-  it('answers with the approved references in canon order, each carrying its passage', async () => {
+  // 4.1.1 — the approved references, each with its passage. None of these is placed anywhere, so
+  // the order is the tie-break's: the canon's.
+  it('answers with the approved references, unplaced ones in canon order, each carrying its passage', async () => {
     const { recordingId, item } = await draft();
     expect((await resolve(item, 'approve')).status).toBe(200);
     await setRecordingPublication(recordingId, new Date(), handle);
@@ -176,6 +178,77 @@ describe('a member reads a published teaching’s scripture', () => {
       'Stand-in verse text for Exodus 3:1. Stand-in verse text for Exodus 3:2.',
       'Stand-in verse text for Romans 8:1. Stand-in verse text for Romans 8:2. ' +
         'Stand-in verse text for Romans 8:3. Stand-in verse text for Romans 8:4.',
+    ]);
+  });
+
+  // 3.7.12 — the order the passages are cited in, which is the order a member meets them.
+  it('answers in the order the passages are cited, with the unplaced ones after them', async () => {
+    const placed: readonly DraftedCitation[] = [
+      { book: 'romans', chapter: 8, verseStart: 1, verseEnd: 4, anchorMs: 600_000 },
+      { book: 'john', chapter: 3, verseStart: 16, verseEnd: 16, anchorMs: 4000 },
+      { book: 'genesis', chapter: 1, verseStart: 1, verseEnd: 2, anchorMs: null },
+      // The same line as John, and before it in the canon: the tie-break.
+      { book: 'exodus', chapter: 3, verseStart: 1, verseEnd: 2, anchorMs: 4000 },
+      // The very start of the teaching is a moment, and sorts first rather than with the unplaced.
+      { book: 'psalm', chapter: 23, verseStart: 1, verseEnd: 1, anchorMs: 0 },
+    ];
+    const { recordingId, item } = await draft(placed);
+    expect((await resolve(item, 'approve')).status).toBe(200);
+    await setRecordingPublication(recordingId, new Date(), handle);
+
+    const answer = await readScripture(recordingId);
+
+    expect(answer.status).toBe(200);
+    expect(answer.body.references.map((one) => [formatCitation(one), one.anchorMs])).toEqual([
+      ['Psalm 23:1', 0],
+      ['Exodus 3:1–2', 4000],
+      ['John 3:16', 4000],
+      ['Romans 8:1–4', 600_000],
+      ['Genesis 1:1–2', null],
+    ]);
+    // Each row carries its own passage's words, not its neighbour's.
+    expect(answer.body.references.map((one) => one.passage)).toEqual([
+      'Stand-in verse text for Psalm 23:1.',
+      'Stand-in verse text for Exodus 3:1. Stand-in verse text for Exodus 3:2.',
+      'Stand-in verse text for John 3:16.',
+      'Stand-in verse text for Romans 8:1. Stand-in verse text for Romans 8:2. ' +
+        'Stand-in verse text for Romans 8:3. Stand-in verse text for Romans 8:4.',
+      'Stand-in verse text for Genesis 1:1. Stand-in verse text for Genesis 1:2.',
+    ]);
+  });
+
+  /**
+   * **3.7.11 — a passage the teaching cites twice is read twice**, once at each moment.
+   *
+   * NEEDS THE UNGENERATED MIGRATION. The references table still carries
+   * `scripture_reference_passage_unique` in the generated migrations, which holds a passage once
+   * per teaching; `packages/db/src/schema.ts` replaces it with one index per placed moment and
+   * one for the unplaced. Until that migration is generated, the approval below is refused by the
+   * old index and this test fails.
+   */
+  it('reads a passage cited at two moments as two references, each with its own moment [needs migration]', async () => {
+    const twice: readonly DraftedCitation[] = [
+      { book: 'romans', chapter: 8, verseStart: 1, verseEnd: 1, anchorMs: 4000 },
+      { book: 'john', chapter: 3, verseStart: 16, verseEnd: 16, anchorMs: 8000 },
+      { book: 'romans', chapter: 8, verseStart: 1, verseEnd: 1, anchorMs: 600_000 },
+    ];
+    const { recordingId, item } = await draft(twice);
+    expect((await resolve(item, 'approve')).status).toBe(200);
+    await setRecordingPublication(recordingId, new Date(), handle);
+
+    const answer = await readScripture(recordingId);
+
+    expect(answer.status).toBe(200);
+    expect(answer.body.references.map((one) => [formatCitation(one), one.anchorMs])).toEqual([
+      ['Romans 8:1', 4000],
+      ['John 3:16', 8000],
+      ['Romans 8:1', 600_000],
+    ]);
+    // Joined by position: both Romans rows carry Romans, and neither moment was lost to the other.
+    expect(answer.body.references.map((one) => one.passage)).toEqual([
+      'Stand-in verse text for Romans 8:1.',
+      'Stand-in verse text for John 3:16.',
+      'Stand-in verse text for Romans 8:1.',
     ]);
   });
 

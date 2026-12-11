@@ -260,12 +260,12 @@ describe('the mind map draft ([3.8.1](docs/project/prd.md))', () => {
     const row = await run(job, model);
     expect(row.status).toBe('succeeded');
 
-    // One call for the three whole-teaching kinds, then one per chapter for the map alone, each
-    // handed only that chapter's lines and told which chapter it is reading.
+    // One call for the two whole-teaching kinds, then one per chapter for the map and the
+    // scripture together, each handed only that chapter's lines and told which chapter it is.
     expect(model.requests.map((one) => [one.kinds, one.lines.map((line) => line.startMs), one.chapter])).toEqual([
-      [['summary', 'recording_metadata', 'scripture'], [0, 4000, 8000, 12000], undefined],
-      [['mind_map'], [0, 4000], { title: 'The opening', summary: 'How it starts.' }],
-      [['mind_map'], [8000, 12000], { title: 'The turn', summary: 'Where it goes.' }],
+      [['summary', 'recording_metadata'], [0, 4000, 8000, 12000], undefined],
+      [['scripture', 'mind_map'], [0, 4000], { title: 'The opening', summary: 'How it starts.' }],
+      [['scripture', 'mind_map'], [8000, 12000], { title: 'The turn', summary: 'Where it goes.' }],
     ]);
     expect(row.providerMeta).toMatchObject({ generationCalls: 3 });
 
@@ -339,6 +339,227 @@ describe('the mind map draft ([3.8.1](docs/project/prd.md))', () => {
   });
 });
 
+/**
+ * **Scripture is asked about chapter by chapter** ([3.7.11](docs/project/prd.md)).
+ *
+ * A model reading one chapter is asked what that chapter cites, and its answer is checked against
+ * that chapter's lines. The teaching's draft is every chapter's answer in playback order — so a
+ * passage the speaker returns to is in it once for each chapter that cites it.
+ */
+describe('scripture on a teaching with chapters ([3.7.11](docs/project/prd.md))', () => {
+  /** Two chapters over the four default lines: the first two, then the two that cite scripture. */
+  async function chaptered(options: Parameters<typeof claimedJob>[0] = {}): Promise<JobRow> {
+    const job = await claimedJob(options);
+    await replaceChapters(
+      job.recordingId,
+      [
+        { startMs: 0, title: 'The opening', summary: 'How it starts.', editedByAdmin: false },
+        { startMs: 8000, title: 'The turn', summary: 'Where it goes.', editedByAdmin: false },
+      ],
+      { model: 'test', modelVersion: '1', promptVersion: 'test' },
+      handle,
+    );
+    return job;
+  }
+
+  /** A generator that bills every call the same, and can be made to refuse the nth. */
+  function billing(inner: Generator, refuseCall: number | null = null): Generator {
+    let calls = 0;
+    return {
+      ...inner,
+      name: 'billing',
+      async generate(request) {
+        calls += 1;
+        if (calls === refuseCall) throw new GenerationError('the provider answered 529 overloaded');
+        const result = await inner.generate(request);
+        return {
+          ...result,
+          spend: { ...result.spend, inputTokens: 1000, outputTokens: 100, costUsd: 0.01, requestId: `call-${calls}` },
+        };
+      },
+    };
+  }
+
+  it('asks each chapter for its own passages and writes them in the order they are cited', async () => {
+    const job = await chaptered();
+    const model = fakeGenerator(DRAFT);
+
+    const row = await run(job, model);
+    expect(row.status).toBe('succeeded');
+
+    // The whole transcript is read once, for the summary and the description; scripture is not in
+    // that call at all.
+    expect(model.requests.map((one) => [one.kinds, one.lines.map((line) => line.startMs)])).toEqual([
+      [['summary', 'recording_metadata'], [0, 4000, 8000, 12_000]],
+      [['scripture', 'mind_map'], [0, 4000]],
+      [['scripture', 'mind_map'], [8000, 12_000]],
+    ]);
+
+    const scripture = (await items(job.recordingId)).find((one) => one.kind === 'scripture');
+    expect(scripture?.status).toBe('draft');
+    // Playback order (3.7.12): Romans is cited at 00:08 and John at 00:12, whatever the canon says.
+    expect(scripture?.fields).toEqual({
+      citations: [
+        { book: 'romans', chapter: 8, verseStart: 1, verseEnd: 4, anchorMs: 8000 },
+        { book: 'john', chapter: 3, verseStart: 16, verseEnd: 16, anchorMs: 12_000 },
+      ],
+    });
+    // What was not usable is counted across every chapter's answer, as one run: the book outside
+    // the canon and the unsupported psalm in the first chapter, the repeat in the second.
+    expect(row.providerMeta).toMatchObject({
+      generationCalls: 3,
+      citationsDropped: 1,
+      citationsUnsupported: 1,
+      citationsDuplicated: 1,
+    });
+  });
+
+  it('keeps a passage cited in two chapters in both, each with its own anchor', async () => {
+    const job = await chaptered({
+      segments: [
+        'Turn with me to Romans chapter eight, verse one.',
+        'There is therefore now no condemnation.',
+        'Remember where we began, in Romans chapter eight, verse one.',
+        'And hear John three sixteen beside it.',
+      ],
+    });
+    const romans = { book: 'Romans', chapter: 8, verseStart: 1, verseEnd: 1, evidence: 'Romans chapter eight, verse one' };
+
+    const row = await run(
+      job,
+      fakeGenerator({
+        ...DRAFT,
+        citations: [
+          { ...romans, anchorMs: 0 },
+          { ...romans, anchorMs: 8000 },
+          { book: 'John', chapter: 3, verseStart: 16, verseEnd: 16, anchorMs: 12_000, evidence: 'John three sixteen' },
+        ],
+      }),
+    );
+
+    expect(row.status).toBe('succeeded');
+    const scripture = (await items(job.recordingId)).find((one) => one.kind === 'scripture');
+    expect(scripture?.fields).toEqual({
+      citations: [
+        { book: 'romans', chapter: 8, verseStart: 1, verseEnd: 1, anchorMs: 0 },
+        { book: 'romans', chapter: 8, verseStart: 1, verseEnd: 1, anchorMs: 8000 },
+        { book: 'john', chapter: 3, verseStart: 16, verseEnd: 16, anchorMs: 12_000 },
+      ],
+    });
+    // Two references, not one and a repeat.
+    expect(row.providerMeta).toMatchObject({ citationsDuplicated: 0, citationsUnsupported: 0 });
+  });
+
+  it('refuses a passage placed in a chapter the call was not reading', async () => {
+    const job = await chaptered();
+    // Asked about the first chapter, this model answers with a line of the second — a real line of
+    // the teaching, and not one it was shown.
+    const wandering: Generator = {
+      ...neverSegments,
+      name: 'wandering',
+      generate: async (request) => {
+        const inner = await fakeGenerator({ ...DRAFT, citations: [] }).generate(request);
+        const first = request.lines[0]?.startMs === 0;
+        return {
+          ...inner,
+          drafts: {
+            ...inner.drafts,
+            ...(request.kinds.includes('scripture') && first
+              ? {
+                  scripture: [
+                    { book: 'John', chapter: 3, verseStart: 16, verseEnd: 16, anchorMs: 12_000, evidence: 'John three sixteen' },
+                  ],
+                }
+              : {}),
+          },
+        };
+      },
+    };
+
+    const row = await run(job, wandering);
+
+    expect(row.status).toBe('succeeded');
+    const scripture = (await items(job.recordingId)).find((one) => one.kind === 'scripture');
+    expect(scripture?.fields).toEqual({ citations: [] });
+    expect(row.providerMeta).toMatchObject({ citationsUnsupported: 1 });
+  });
+
+  it('regenerates scripture alone with one call per chapter and none over the whole teaching', async () => {
+    const steer = 'It missed the passage the second half was built on.';
+    const job = await chaptered({ payload: { kinds: ['scripture'], prompt: steer } });
+    const model = fakeGenerator(DRAFT);
+
+    const row = await run(job, model);
+
+    expect(row.status).toBe('succeeded');
+    expect(model.requests.map((one) => [one.kinds, one.lines.map((line) => line.startMs), one.steeringPrompt])).toEqual([
+      [['scripture'], [0, 4000], steer],
+      [['scripture'], [8000, 12_000], steer],
+    ]);
+    expect(row.providerMeta).toMatchObject({ generationCalls: 2 });
+    // And only the kind that was asked for is written.
+    expect((await items(job.recordingId)).map((one) => one.kind)).toEqual(['scripture']);
+  });
+
+  it('still reads a teaching with no chapters in one call, scripture included', async () => {
+    const job = await claimedJob();
+    const model = fakeGenerator(DRAFT);
+
+    const row = await run(job, model);
+
+    expect(model.requests.map((one) => [one.kinds, one.chapter])).toEqual([[[...REVIEW_KINDS], undefined]]);
+    expect(row.providerMeta).toMatchObject({ generationCalls: 1 });
+    const scripture = (await items(job.recordingId)).find((one) => one.kind === 'scripture');
+    expect((scripture?.fields as { citations: unknown[] }).citations).toHaveLength(2);
+  });
+
+  // docs/project/prd.md §7 — spend is measured per job, and a job is now several calls.
+  it('records what every call cost, added up, on the one job', async () => {
+    const job = await chaptered();
+
+    const row = await run(job, billing(fakeGenerator(DRAFT)));
+
+    expect(row.status).toBe('succeeded');
+    expect(row.providerMeta).toMatchObject({
+      provider: 'billing',
+      generationCalls: 3,
+      inputTokens: 3000,
+      outputTokens: 300,
+      costUsd: expect.closeTo(0.03, 9),
+      // One column, one id: the first call's, with the rest beside it in the log.
+      requestId: 'call-1',
+    });
+  });
+
+  // A chapter call that fails after earlier calls answered has still been billed for those: the
+  // failed row carries what was paid, so the day's ledger and the spend ceiling count it.
+  it('fails the job, writes nothing, and still records what the earlier calls cost', async () => {
+    const job = await chaptered();
+
+    const row = await run(job, billing(fakeGenerator(DRAFT), 3));
+
+    expect(row.status).toBe('failed');
+    expect(row.error).toContain('529 overloaded');
+    expect(await items(job.recordingId)).toHaveLength(0);
+    expect(row.providerMeta).toMatchObject({
+      generationCalls: 2,
+      inputTokens: 2000,
+      outputTokens: 200,
+      costUsd: expect.closeTo(0.02, 9),
+    });
+  });
+
+  it('records no spend when the first call is the one refused', async () => {
+    const job = await chaptered();
+
+    const row = await run(job, billing(fakeGenerator(DRAFT), 1));
+
+    expect(row.status).toBe('failed');
+    expect(await items(job.recordingId)).toHaveLength(0);
+    expect(row.providerMeta ?? {}).not.toHaveProperty('costUsd');
+  });
+});
+
 describe('one call, two drafts', () => {
   it('writes one row per kind, carrying what the model wrote', async () => {
     const job = await claimedJob();
@@ -364,8 +585,9 @@ describe('one call, two drafts', () => {
       citations: [
         // Each carries the offset of the line that cited it ([3.7.10](docs/project/prd.md)), which
         // is what lets a chapter's scripture tab show the passages read in that chapter.
-        { book: 'john', chapter: 3, verseStart: 16, verseEnd: 16, anchorMs: 12_000 },
+        // In the order they are cited ([3.7.12](docs/project/prd.md)), not the canon's.
         { book: 'romans', chapter: 8, verseStart: 1, verseEnd: 4, anchorMs: 8000 },
+        { book: 'john', chapter: 3, verseStart: 16, verseEnd: 16, anchorMs: 12_000 },
       ],
     });
   });
@@ -812,8 +1034,9 @@ describe('the verses of what it drafted', () => {
       citations: [
         // Each carries the offset of the line that cited it ([3.7.10](docs/project/prd.md)), which
         // is what lets a chapter's scripture tab show the passages read in that chapter.
-        { book: 'john', chapter: 3, verseStart: 16, verseEnd: 16, anchorMs: 12_000 },
+        // In the order they are cited ([3.7.12](docs/project/prd.md)), not the canon's.
         { book: 'romans', chapter: 8, verseStart: 1, verseEnd: 4, anchorMs: 8000 },
+        { book: 'john', chapter: 3, verseStart: 16, verseEnd: 16, anchorMs: 12_000 },
       ],
     });
     // The reference is marked as having no text yet by there being none — which is the same state

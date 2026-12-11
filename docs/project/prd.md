@@ -176,12 +176,14 @@ It is built as a Progressive Web App on a single codebase, reachable from any br
 - ✅ **3.7.2** An admin reviews suggested references and can accept, edit, remove or manually add references before the recording publishes (4.17.2).
 - ✅ **3.7.3** References are stored as structured citations — book, chapter, and verse or verse range — not as free text, so they can be compared across teachings.
 - ✅ **3.7.4** Each reference displays the full verse text, readable without leaving the recording page.
-- ✅ **3.7.5** Published references appear on the recording page alongside the summary (3.6.7).
+- ✅ **3.7.5** Published references appear on the recording page alongside the summary (3.6.7), each with the chapter and the moment it is cited at (3.7.12).
 - 📝 **3.7.6** Each displayed reference is a navigable link into the cross-referencing layer (3.9.4).
 - 📝 **3.7.7** Members can find teachings by scripture citation through search (3.10.5).
 - ✅ **3.7.8** A teaching in which no scripture is found still reaches the review queue holding an empty list, so an admin confirms that it cites none rather than the item never arriving. "Reviewed and found none" is a different fact from "nobody has looked yet", and the empty item is what makes 3.7.2's manual addition reachable for a teaching the automatic suggestion missed entirely.
 - ✅ **3.7.9** Verse text is drawn from one free-to-use translation, named in deployment configuration rather than in code. The product holds one translation at a time and offers a member no choice between translations; the translation in use is named wherever its verse text is read, so nobody has to guess which words they are looking at.
-- ✅ **3.7.10** A reference carries the position in the recording where the passage is cited, which is what scopes a citation to the chapter it falls in (3.22.14) and what will later let a member reach the moment it was spoken. It is optional: a reference an admin added by hand (3.7.2), or one the transcript gave no position for, carries none and belongs to the recording rather than to any chapter.
+- ✅ **3.7.10** A reference carries the position in the recording where the passage is cited, which is what scopes a citation to the chapter it falls in (3.22.14) and what lets a member reach the moment it was spoken (3.7.12). It is optional: a reference an admin added by hand (3.7.2) carries none and belongs to the recording rather than to any chapter. A suggestion the transcript gives no position for is not kept at all: the machine has to point at the line that cites the passage, and one it cannot place is one it cannot show was cited.
+- ✅ **3.7.11** On a teaching with chapters (3.22), references are suggested chapter by chapter: each chapter is read on its own, and a passage it cites is placed in that chapter and nowhere else. A passage cited in two chapters is a reference in each, with its own position — so a teaching that returns to a passage lists it each time. What cannot be in a list twice is the same passage at the same position, or a second copy that has no position when the list already holds the passage. A teaching with no chapters (3.22.4) is read in one piece.
+- ✅ **3.7.12** A teaching's references are shown in the order they are cited, not in the order of the canon. On the recording page they are grouped under the chapter each is cited in, chapters in playback order; each reference shows the moment it is cited at, and pressing that moment plays the teaching from there. References that belong to no chapter — those with no position (3.7.10) — are shown together after the chapters' own. A teaching with no chapters shows one list in the same order.
 
 ### 🔨 3.8 Mind maps
 
@@ -581,7 +583,7 @@ Seven rows reach the in-app centre today — 3.17.4, 3.17.6, 3.17.7, 3.17.8, 3.1
 *The chapter page*
 
 - ✅ **3.22.13** Each chapter has a page of its own, showing its title and summary under the recording's cover, with the recording's tabs beside them — Scripture, Notes and Transcript — each scoped to that chapter's span. It is the recording page read through one theme, and it offers a route back to the recording it came from.
-- ✅ **3.22.14** Scoped means: a note (3.12) belongs to the chapter its timestamp falls in; a scripture reference belongs to the chapter its anchor falls in (3.7.10); the transcript shows that chapter's lines and stops at its boundaries. Nothing appears under two chapters, and nothing scoped falls outside every one — which is 3.22.2 doing its work.
+- ✅ **3.22.14** Scoped means: a note (3.12) belongs to the chapter its timestamp falls in; a scripture reference belongs to the chapter its anchor falls in (3.7.10), shown with the moment it is cited at (3.7.12); the transcript shows that chapter's lines and stops at its boundaries. Nothing appears under two chapters, and nothing scoped falls outside every one — which is 3.22.2 doing its work. A passage cited in two chapters is two references, one in each (3.7.11), which is that rule kept rather than broken.
 - ✅ **3.22.15** A member writing a note from a chapter page anchors it to the playback position, exactly as everywhere else (3.12.1). A chapter is a lens over member content, never its owner — which is why moving a boundary or regenerating the list can never orphan a note.
 
 *While listening*
@@ -666,7 +668,7 @@ Seven rows reach the in-app centre today — 3.17.4, 3.17.6, 3.17.7, 3.17.8, 3.1
 | :------------------------- | :--------------------------- | :------------------------------------------------------------------------ |
 | Book, chapter, verse range | AI-suggested, admin-editable | Structured, not free text (3.7.3)                                         |
 | Source recording           | Auto-set                     | Which teaching cites it                                                   |
-| Anchor                     | AI-suggested, admin-editable | Where in the recording the passage is cited; optional (3.7.10). What scopes a citation to a chapter (3.22.14) |
+| Anchor                     | AI-suggested, admin-editable | Where in the recording the passage is cited; optional (3.7.10). What scopes a citation to a chapter (3.22.14) and what its timestamp plays from (3.7.12). A teaching holds a passage once per anchor, and once with none (3.7.11) |
 | Origin                     | Auto-set                     | Whether the machine proposed this reference or an admin added it (4.17.5) |
 | Edited by admin            | Auto-set                     | Whether an admin changed it before approving (4.17.5)                     |
 
@@ -927,7 +929,7 @@ A new-release announcement (4.16) may point at one release note. Deleting the po
 ### 7.1 What makes it possible
 
 - **7.1.1** Speech-to-text with word- or segment-level timestamps — the single capability everything downstream depends on (3.5). **Deepgram**'s pre-recorded API on the English Nova-3 model is what fills it today, behind a one-file adapter, with the provider handed a short-lived signed location to fetch the audio from rather than the bytes themselves.
-- **7.1.2** A general-purpose language model for summarisation, scripture identification, mind map extraction and video script assembly (3.6, 3.7, 3.8, 3.11.3.1). **MiniMax M3**, over its Anthropic-compatible endpoint, fills it today behind the same shape of adapter; structured output is taken as a forced tool call, and a model that answers in prose instead fails the step visibly rather than writing something nobody asked for.
+- **7.1.2** A general-purpose language model for summarisation, scripture identification, mind map extraction and video script assembly (3.6, 3.7, 3.8, 3.11.3.1). **MiniMax M3**, over its Anthropic-compatible endpoint, fills it today behind the same shape of adapter; structured output is taken as a forced tool call, and a model that answers in prose instead fails the step visibly rather than writing something nobody asked for. A second adapter, for OpenAI's GPT-6.2 Sol, sits behind the same port and is chosen by deployment configuration rather than by code; switching to it sends transcripts to a different processor, which is a change to what the privacy policy says (5.2.3) before it is a change to a setting.
 - **7.1.3** Semantic similarity over text segments, which is what makes cross-referencing (3.9) and meaning-based search (3.10) the same underlying capability rather than two separate builds.
 - **7.1.4** Generative video with text-to-speech, for reels and summary videos (3.11).
 - **7.1.5** Audio processing capable of noise reduction, clarity enhancement and loudness normalisation as a repeatable profile (3.4).

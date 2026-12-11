@@ -15,13 +15,15 @@ export type EnvSource = Readonly<Record<string, string | undefined>>;
 /**
  * Which generator to build.
  *
- * - `minimax` — the real one. The only one a deployment should ever name.
+ * - `minimax` — a real one, and the default when nothing is named.
+ * - `openai` — the other real one. Either may be named by a deployment; which is a decision about
+ *   cost and quality, not about code, and `GENERATE_API_KEY` is then that provider's key.
  * - `fake` — reads a fixed script off disk and returns it. What the whole suite runs against, which
  *   is what makes "no test reaches a provider" a property of the configuration rather than of a
  *   mock somebody remembered to install. The same shape as `ASR_PROVIDER=fake` and
  *   `MAIL_TRANSPORT=capture`.
  */
-export const GENERATE_PROVIDERS = ['minimax', 'fake'] as const;
+export const GENERATE_PROVIDERS = ['minimax', 'openai', 'fake'] as const;
 
 export type GenerateProviderName = (typeof GENERATE_PROVIDERS)[number];
 
@@ -55,9 +57,19 @@ function require_(env: EnvSource, name: string, because: string): string {
   return value.trim();
 }
 
-/** The provider key. Required whenever the real adapter is in use, and never defaulted. */
-export function readGenerateApiKey(env: EnvSource = process.env): string {
-  return require_(env, 'GENERATE_API_KEY', 'GENERATE_PROVIDER is "minimax".');
+/**
+ * The provider key. Required whenever a real adapter is in use, and never defaulted.
+ *
+ * **One variable for whichever provider is named**, rather than one per vendor: the block answers
+ * "who generates, and with what key", and a second key variable would be a second place for a
+ * deployment to have set the wrong one. `provider` is only there so the refusal names the adapter
+ * that asked.
+ */
+export function readGenerateApiKey(
+  env: EnvSource = process.env,
+  provider: Exclude<GenerateProviderName, 'fake'> = 'minimax',
+): string {
+  return require_(env, 'GENERATE_API_KEY', `GENERATE_PROVIDER is "${provider}".`);
 }
 
 /** Where the fake reads its script. Only read when `GENERATE_PROVIDER=fake`. */
