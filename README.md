@@ -668,6 +668,15 @@ matters most: without it every request looks like plain HTTP to the process behi
 `/relay/` block is where the browser's analytics events go — without it they fall through to Next's
 404 page and are lost; `npm run verify:production -- --remote-only` says so under `analytics-proxy`.
 
+That block also makes nginx look up PostHog's hostname when it starts, and refuse to start if DNS is
+not answering yet, as can happen just after a reboot. This drop-in makes systemd keep trying:
+
+```bash
+sudo install -D -o root -g root -m 644 deploy/systemd/nginx.service.d/restart.conf /etc/systemd/system/nginx.service.d/restart.conf
+sudo systemctl daemon-reload
+systemctl show nginx -p Restart -p RestartUSec     # Restart=on-failure, RestartUSec=10s
+```
+
 **4 — Buckets and keys.** In the Cloudflare dashboard, two buckets and two tokens:
 
 - **Media** — public access off, and a **CORS rule allowing `PUT` and its preflight from
@@ -758,8 +767,9 @@ not `thp`.
 ### Backups
 
 `pgBackRest` takes a nightly full backup at 02:00 UTC and archives WAL continuously to the backups
-bucket. About **$0.10/month**: under 1 GB of database, so 1–3 GB stored at $0.015/GB-month, plus
-roughly 8,700 WAL pushes at $4.50 per million Class A operations.
+bucket, keeping fourteen fulls: about a fortnight of point-in-time recovery. At most about
+**$0.35/month**: under 1 GB of database, so up to 20 GB stored at $0.015/GB-month, plus roughly
+8,700 WAL pushes at $4.50 per million Class A operations.
 
 ```bash
 sudo install -o root -g postgres -m 640 deploy/pgbackrest/pgbackrest.conf /etc/pgbackrest/pgbackrest.conf

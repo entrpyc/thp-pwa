@@ -176,9 +176,10 @@ separate from the content rating.
 7. **The media bucket never deletes.** A removed profile picture's object is orphaned rather than
    destroyed. The policy admits this; the lawyer may want a scheduled purge of unreferenced avatar
    objects, which would be a change to the media port's "no delete" rule.
-8. **Backup retention and erasure.** "Gone within a few days" rests on two nightly full backups
-   (`deploy/pgbackrest/pgbackrest.conf`). If the operator raises retention, the policy's wording
-   holds but the fact weakens.
+8. **Backup retention and erasure.** `deploy/pgbackrest/pgbackrest.conf` now keeps fourteen nightly
+   full backups, so an erased record stays in them for about two weeks. The policy's "gone within a
+   few days" and "Backups are overwritten within days" above were written for two backups and must
+   be corrected before the new retention is installed on the box.
 9. **Provider retention claims.** The policy states OpenAI's 30-day abuse-monitoring retention and
    no-training position from OpenAI's API terms; the lawyer should confirm it against the current
    terms and decide whether the equivalent for Deepgram and MiniMax belongs on the page.
